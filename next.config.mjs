@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'standalone', // Para builds Docker optimizados
   typescript: {
     ignoreBuildErrors: true,
   },
