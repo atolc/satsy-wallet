@@ -1,34 +1,23 @@
 "use client"
 
+import { useRouter } from 'next/navigation'
 import { ArrowUpRight, ArrowDownLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
-type QuickActionsProps = {
-  onNavigate: (view: string) => void
-}
+const actions = [
+  { path: '/wallet/send', label: 'Send', icon: ArrowUpRight },
+  { path: '/wallet/receive', label: 'Receive', icon: ArrowDownLeft },
+]
 
-export function QuickActions({ onNavigate }: QuickActionsProps) {
-  const actions = [
-    {
-      id: 'send',
-      label: 'Send',
-      icon: ArrowUpRight,
-      description: 'Send crypto',
-    },
-    {
-      id: 'receive',
-      label: 'Receive',
-      icon: ArrowDownLeft,
-      description: 'Receive funds',
-    },
-  ]
+export function QuickActions() {
+  const router = useRouter()
 
   return (
     <div className="grid grid-cols-2 gap-2 md:gap-3">
       {actions.map((action) => (
         <Button
-          key={action.id}
-          onClick={() => onNavigate(action.id)}
+          key={action.path}
+          onClick={() => router.push(action.path)}
           className="flex flex-col items-center justify-center h-20 md:h-24 bg-card border border-border hover:bg-secondary hover:border-primary/50 rounded-xl transition-all group"
           variant="ghost"
         >

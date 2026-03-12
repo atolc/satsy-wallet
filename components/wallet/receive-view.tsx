@@ -1,19 +1,17 @@
 "use client"
 
 import { useState, useEffect, useCallback } from 'react'
+import { useRouter } from 'next/navigation'
 import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ArrowLeft, Copy, Check, Zap, Bitcoin, Loader2, RefreshCw } from 'lucide-react'
 
-type ReceiveViewProps = {
-  onBack: () => void
-}
-
 type Tab = 'onchain' | 'lightning'
 
-export function ReceiveView({ onBack }: ReceiveViewProps) {
+export function ReceiveView() {
+  const router = useRouter()
   const { btcAddress, createInvoice, generateNewAddress } = useWallet()
   const [tab, setTab] = useState<Tab>('onchain')
   const [copiedValue, setCopiedValue] = useState(false)
@@ -88,7 +86,7 @@ export function ReceiveView({ onBack }: ReceiveViewProps) {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
-          onClick={onBack}
+          onClick={() => router.push('/wallet')}
           className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
         >
           <ArrowLeft className="w-5 h-5" />

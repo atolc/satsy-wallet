@@ -1,34 +1,28 @@
 "use client"
 
 import Image from 'next/image'
+import { useRouter } from 'next/navigation'
 import { useWallet } from '@/context/wallet-context'
 import { useTheme } from '@/context/theme-context'
-import { Button } from '@/components/ui/button'
+import { useAuth } from '@/context/auth-context'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  ChevronDown,
-  Sun,
-  Moon,
-  Settings,
-  Network,
-  LogOut,
-} from 'lucide-react'
-import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
+import { ChevronDown, Sun, Moon, Settings, Network, LogOut } from 'lucide-react'
 
-type HeaderProps = {
-  onNavigate: (view: string) => void
-}
-
-export function Header({ onNavigate }: HeaderProps) {
+export function Header() {
   const { network, setNetwork } = useWallet()
   const { theme, toggleTheme } = useTheme()
+  const { logout } = useAuth()
+  const router = useRouter()
+
+  const handleLogout = () => {
+    void logout().finally(() => router.push('/login'))
+  }
 
   return (
     <header className="relative top-0 left-0 right-0 z-40 bg-background/95 backdrop-blur-md">
@@ -96,12 +90,12 @@ export function Header({ onNavigate }: HeaderProps) {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => onNavigate('settings')} className="cursor-pointer">
+              <DropdownMenuItem onClick={() => router.push('/wallet/settings')} className="cursor-pointer">
                 <Settings className="w-4 h-4 mr-2" />
                 Settings
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => onNavigate('logout')} className="cursor-pointer text-destructive focus:text-destructive">
+              <DropdownMenuItem onClick={handleLogout} className="cursor-pointer text-destructive focus:text-destructive">
                 <LogOut className="w-4 h-4 mr-2" />
                 Log out
               </DropdownMenuItem>

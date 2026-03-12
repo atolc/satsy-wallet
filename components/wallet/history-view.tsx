@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo } from 'react'
+import { useRouter } from 'next/navigation'
 import { useWallet, Transaction } from '@/context/wallet-context'
 import { Input } from '@/components/ui/input'
 import { ArrowLeft, ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2, Search, Filter, ExternalLink, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Zap } from 'lucide-react'
@@ -12,10 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-
-type HistoryViewProps = {
-  onBack: () => void
-}
 
 function satsToBtc(sats: string | number): string {
   const n = typeof sats === 'string' ? parseInt(sats, 10) : sats
@@ -29,7 +26,8 @@ function truncateHash(hash: string | null, length: number = 8): string {
   return `${hash.slice(0, length)}...${hash.slice(-length)}`
 }
 
-export function HistoryView({ onBack }: HistoryViewProps) {
+export function HistoryView() {
+  const router = useRouter()
   const { transactions, settings, dateLocale } = useWallet()
   const hideBalance = settings.security.hideBalance
   const [search, setSearch] = useState('')
@@ -89,7 +87,7 @@ export function HistoryView({ onBack }: HistoryViewProps) {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
-          onClick={onBack}
+          onClick={() => router.push('/wallet')}
           className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
         >
           <ArrowLeft className="w-5 h-5" />

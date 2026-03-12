@@ -1,20 +1,43 @@
-import { cookies } from 'next/headers'
-import { redirect } from 'next/navigation'
-import { WalletPageClient } from '@/components/wallet/wallet-page-client'
-import { getSessionCookieName, getSessionStateByToken } from '@/lib/server/services/auth/service'
+"use client"
 
-export default async function WalletPage() {
-  const cookieStore = await cookies()
-  const sessionToken = cookieStore.get(getSessionCookieName())?.value
+import { useRouter } from 'next/navigation'
+import { ChevronRight } from 'lucide-react'
+import { useWallet } from '@/context/wallet-context'
+import { BalanceCard } from '@/components/wallet/balance-card'
+import { QuickActions } from '@/components/wallet/quick-actions'
+import { BitcoinChart } from '@/components/wallet/bitcoin-chart'
+import { TransactionList } from '@/components/wallet/transaction-list'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
-  if (!sessionToken) {
-    redirect('/login')
-  }
+export default function WalletPage() {
+  const { settings } = useWallet()
+  const router = useRouter()
+  const compact = settings.display.compactMode
 
-  const sessionState = await getSessionStateByToken(sessionToken)
-  if (!sessionState) {
-    redirect('/login')
-  }
-
-  return <WalletPageClient />
+  return (
+    <div className={cn(
+      "animate-in fade-in duration-300",
+      compact ? "space-y-2 md:space-y-3" : "space-y-4 md:space-y-6"
+    )}>
+      <BalanceCard />
+      <QuickActions />
+      <BitcoinChart />
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base md:text-lg font-semibold text-foreground">Recent Activity</h3>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => router.push('/wallet/history')}
+            className="text-primary hover:text-primary/80 hover:bg-primary/10 -mr-2"
+          >
+            View All
+            <ChevronRight className="w-4 h-4 ml-1" />
+          </Button>
+        </div>
+        <TransactionList limit={4} showHeader={false} />
+      </div>
+    </div>
+  )
 }

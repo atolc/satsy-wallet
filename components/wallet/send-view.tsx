@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,10 +15,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ArrowLeft, AlertCircle, Check, Loader2, Zap } from 'lucide-react'
-
-type SendViewProps = {
-  onBack: () => void
-}
 
 function satsToBtc(sats: number) {
   return sats / 1e8
@@ -33,7 +30,8 @@ function isValidBtcAddress(addr: string) {
   return addr.startsWith('bc1') || addr.startsWith('3') || addr.startsWith('1') || addr.startsWith('tb1')
 }
 
-export function SendView({ onBack }: SendViewProps) {
+export function SendView() {
+  const router = useRouter()
   const { balanceSats, btcPrice, sendBitcoin, payLnInvoice, formatFiat, settings } = useWallet()
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
@@ -88,7 +86,7 @@ export function SendView({ onBack }: SendViewProps) {
     setShowConfirm(false)
     setIsComplete(false)
     setSendError(null)
-    onBack()
+    router.push('/wallet')
   }
 
   return (
@@ -96,7 +94,7 @@ export function SendView({ onBack }: SendViewProps) {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
-          onClick={onBack}
+          onClick={() => router.push('/wallet')}
           className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
         >
           <ArrowLeft className="w-5 h-5" />
