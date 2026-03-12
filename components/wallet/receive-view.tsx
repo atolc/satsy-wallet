@@ -6,13 +6,13 @@ import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ArrowLeft, Copy, Check, Zap, Bitcoin, Loader2, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Copy, Check, Zap, Bitcoin, Loader2 } from 'lucide-react'
 
 type Tab = 'onchain' | 'lightning'
 
 export function ReceiveView() {
   const router = useRouter()
-  const { btcAddress, createInvoice, generateNewAddress } = useWallet()
+  const { btcAddress, createInvoice } = useWallet()
   const [tab, setTab] = useState<Tab>('onchain')
   const [copiedValue, setCopiedValue] = useState(false)
 
@@ -77,10 +77,6 @@ export function ReceiveView() {
     }
   }
 
-  const handleNewAddress = async () => {
-    await generateNewAddress()
-  }
-
   return (
     <div className="space-y-4 md:space-y-6">
       {/* Header */}
@@ -139,11 +135,8 @@ export function ReceiveView() {
 
             {/* Address */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div>
                 <label className="text-xs text-muted-foreground">Your Bitcoin Address</label>
-                <button onClick={handleNewAddress} className="text-xs text-primary hover:underline flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3" /> New Address
-                </button>
               </div>
               <div className="bg-background rounded-lg p-3 md:p-4 border border-border">
                 <p className="text-xs md:text-sm font-mono text-foreground break-all leading-relaxed">

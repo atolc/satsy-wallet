@@ -87,7 +87,7 @@ export async function getOrCreateWallet(userId: string) {
 // ── Balance (ledger-based) ──
 
 export async function getBalance(userId: string) {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
 
   const transactions = await prisma.transaction.findMany({
     where: { walletId: wallet.id },
@@ -135,14 +135,14 @@ export async function getWalletInfo(userId: string) {
 // ── Address management ──
 
 export async function getReceiveAddress(userId: string): Promise<string> {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
   const latest = wallet.addresses[0]
   if (latest) return latest.address
   return generateNewAddress(userId)
 }
 
 export async function generateNewAddress(userId: string): Promise<string> {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
   const address = await bitcoin.getNewAddress(userLabel(userId))
 
   await prisma.walletAddress.create({
@@ -171,33 +171,99 @@ export async function sendOnChain(userId: string, input: unknown) {
     )
   }
 
-  const { address, amountSats, memo } = parsed.data
+  const { address, amountSats, feePriority, memo } = parsed.data
 
   const addrInfo = await bitcoin.validateAddress(address)
   if (!addrInfo.isvalid) {
     throw new WalletServiceError('Invalid Bitcoin address.', 400, 'INVALID_ADDRESS')
   }
 
-  const { balanceSats } = await getBalance(userId)
-  if (BigInt(amountSats) > balanceSats) {
+  // Get wallet and ALL user-owned addresses for UTXO isolation
+  const wallet = await getOrCreateWallet(userId)
+  const walletAddresses = await prisma.walletAddress.findMany({
+    where: { walletId: wallet.id },
+    select: { address: true },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  if (walletAddresses.length === 0) {
+    throw new WalletServiceError('No receiving address configured.', 500, 'NO_ADDRESS')
+  }
+
+  const userAddresses = walletAddresses.map((a: { address: string }) => a.address)
+  const changeAddress = userAddresses[0]
+
+  // Map priority to conf_target
+  const confTargetMap = { low: 12, medium: 6, high: 2 } as const
+  const confTarget = confTargetMap[feePriority]
+
+  // Get fee rate for coin-selection estimate (BTC/kvB → sat/vB: × 1e5)
+  const feeEstimate = await bitcoin.estimateFee(confTarget)
+  const feeRateSatPerVb = feeEstimate.feerate
+    ? Math.max(1, Math.ceil(feeEstimate.feerate * 1e5))
+    : 2 // fallback 2 sat/vB
+
+  // Fetch only UTXOs for this user's addresses — UTXO isolation gate
+  const utxos = await bitcoin.listUnspent(0, 9999999, userAddresses)
+  const spendable = utxos.filter((u) => u.spendable && u.safe)
+
+  if (spendable.length === 0) {
+    throw new WalletServiceError('No spendable funds.', 400, 'INSUFFICIENT_BALANCE')
+  }
+
+  // Greedy coin selection, largest first, with P2WPKH vbyte budget + 10% buffer
+  // overhead: 10 vB | input: 68 vB (P2WPKH) | output: 31 vB
+  const OVERHEAD_VB = 10
+  const INPUT_VB = 68
+  const OUTPUT_VB = 31
+
+  const sorted = [...spendable].sort((a, b) => b.amount - a.amount)
+  const selected: typeof sorted = []
+  let selectedSats = 0n
+
+  for (const utxo of sorted) {
+    selected.push(utxo)
+    selectedSats += bitcoin.btcToSats(utxo.amount)
+    const estimatedVb = OVERHEAD_VB + INPUT_VB * selected.length + OUTPUT_VB * 2
+    const estimatedFee = BigInt(Math.ceil(estimatedVb * feeRateSatPerVb * 1.1))
+    if (selectedSats >= BigInt(amountSats) + estimatedFee) break
+  }
+
+  const finalVb = OVERHEAD_VB + INPUT_VB * selected.length + OUTPUT_VB * 2
+  const finalFeeEstimate = BigInt(Math.ceil(finalVb * feeRateSatPerVb * 1.1))
+
+  if (selectedSats < BigInt(amountSats) + finalFeeEstimate) {
     throw new WalletServiceError('Insufficient balance.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  const wallet = await getWallet(userId)
+  // Build raw transaction with only the selected user UTXOs
   const amountBtc = bitcoin.satsToBtc(BigInt(amountSats))
+  const rawHex = await bitcoin.createRawTransaction(
+    selected.map((u) => ({ txid: u.txid, vout: u.vout })),
+    { [address]: amountBtc },
+  )
 
-  const txid = await bitcoin.sendToAddress(address, amountBtc, memo)
-
-  // Fetch the actual fee from Bitcoin Core
-  let feeSats = 0n
+  // Fund: add change output + compute exact fee; no extra inputs (UTXO isolation enforced)
+  let funded: { hex: string; fee: number; changepos: number }
   try {
-    const txDetails = await bitcoin.getTransaction(txid)
-    if (txDetails.fee) {
-      feeSats = bitcoin.btcToSats(Math.abs(txDetails.fee))
-    }
+    funded = await bitcoin.fundRawTransaction(rawHex, {
+      add_inputs: false,
+      changeAddress,
+      conf_target: confTarget,
+    })
   } catch {
-    // Fee lookup may fail; record 0 and reconcile later
+    throw new WalletServiceError('Insufficient balance after fees.', 400, 'INSUFFICIENT_BALANCE')
   }
+
+  // Sign with wallet's private keys
+  const signed = await bitcoin.signRawTransaction(funded.hex)
+  if (!signed.complete) {
+    throw new WalletServiceError('Failed to sign transaction.', 500, 'SIGN_FAILED')
+  }
+
+  // Broadcast
+  const txid = await bitcoin.sendRawTransaction(signed.hex)
+  const feeSats = bitcoin.btcToSats(funded.fee)
 
   const transaction = await prisma.transaction.create({
     data: {
@@ -246,7 +312,7 @@ export async function createInvoice(userId: string, input: unknown) {
   }
 
   const { amountSats, memo, expirySeconds } = parsed.data
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
 
   const invoice = await lightning.createLnInvoice(amountSats, memo, expirySeconds)
 
@@ -293,11 +359,14 @@ export async function payLnInvoice(userId: string, input: unknown) {
   }
 
   const { balanceSats } = await getBalance(userId)
-  if (BigInt(decoded.amountSats) > balanceSats) {
+  // Add a routing fee buffer (1% of amount + 100 sats minimum) to avoid confusing
+  // LND errors when routing fees push the total past the available balance.
+  const routingFeeBuffer = BigInt(decoded.amountSats) / 100n + 100n
+  if (BigInt(decoded.amountSats) + routingFeeBuffer > balanceSats) {
     throw new WalletServiceError('Insufficient balance.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
   const payment = await lightning.payLnInvoice(paymentRequest)
 
   const transaction = await prisma.transaction.create({
@@ -355,7 +424,7 @@ export async function getFeeEstimates() {
 // ── Transaction history ──
 
 export async function getTransactions(userId: string, page: number = 1, limit: number = 20) {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
   const skip = (page - 1) * limit
 
   const [transactions, total] = await Promise.all([
@@ -393,7 +462,7 @@ export async function getTransactions(userId: string, page: number = 1, limit: n
 // ── Sync on-chain transactions from Bitcoin Core ──
 
 export async function syncOnChainTransactions(userId: string) {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
 
   // Sync incoming transactions by user label
   const rpcTxs = await bitcoin.listTransactions(userLabel(userId))
@@ -464,7 +533,7 @@ export async function syncOnChainTransactions(userId: string) {
 // ── Sync Lightning invoice statuses ──
 
 export async function syncLightningInvoices(userId: string) {
-  const wallet = await getWallet(userId)
+  const wallet = await getOrCreateWallet(userId)
 
   const openInvoices = await prisma.lnInvoice.findMany({
     where: { walletId: wallet.id, status: 'open' },

@@ -9,7 +9,7 @@ export async function POST() {
   }
 
   try {
-    const address = await walletService.generateNewAddress(user.id)
+    const address = await walletService.getReceiveAddress(user.id)
     return NextResponse.json({ ok: true, address })
   } catch (error) {
     if (error instanceof walletService.WalletServiceError) {

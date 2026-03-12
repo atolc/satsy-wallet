@@ -42,7 +42,7 @@ export async function payLnInvoice(paymentRequest: string) {
 
   return {
     paymentHash: payment.id,
-    feeSats: payment.fee,
+    feeSats: payment.fee ?? 0,
     amountSats: payment.tokens,
     isConfirmed: payment.is_confirmed,
   }

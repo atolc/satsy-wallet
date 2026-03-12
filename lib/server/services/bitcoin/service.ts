@@ -86,14 +86,19 @@ export async function sendToAddress(
   address: string,
   amountBtc: number,
   comment?: string,
+  confTarget?: number,
 ): Promise<string> {
-  return callBitcoinRpc<string>('sendtoaddress', [
+  const params: (string | number | boolean)[] = [
     address,
     amountBtc,
     comment || '',
     '',
     false,
-  ])
+  ]
+  if (confTarget && confTarget > 0) {
+    params.push(confTarget)
+  }
+  return callBitcoinRpc<string>('sendtoaddress', params)
 }
 
 export async function getTransaction(txid: string): Promise<TransactionDetail> {
@@ -106,4 +111,69 @@ export async function listTransactions(
   skip: number = 0,
 ): Promise<WalletTransaction[]> {
   return callBitcoinRpc<WalletTransaction[]>('listtransactions', [label, count, skip, true])
+}
+
+// ── UTXO management ──
+
+export type UTXO = {
+  txid: string
+  vout: number
+  address: string
+  label?: string
+  scriptPubKey: string
+  amount: number // BTC
+  confirmations: number
+  spendable: boolean
+  solvable: boolean
+  safe: boolean
+}
+
+type FundRawOptions = {
+  add_inputs?: boolean
+  changeAddress?: string
+  conf_target?: number
+  estimate_mode?: string
+  fee_rate?: number
+}
+
+export type FundRawResult = {
+  hex: string
+  fee: number // BTC
+  changepos: number
+}
+
+export type SignRawResult = {
+  hex: string
+  complete: boolean
+  errors?: Array<{ txid: string; vout: number; error: string }>
+}
+
+export async function listUnspent(
+  minConf: number = 0,
+  maxConf: number = 9999999,
+  addresses: string[] = [],
+): Promise<UTXO[]> {
+  return callBitcoinRpc<UTXO[]>('listunspent', [minConf, maxConf, addresses])
+}
+
+export async function createRawTransaction(
+  inputs: Array<{ txid: string; vout: number }>,
+  outputs: Record<string, number>,
+): Promise<string> {
+  return callBitcoinRpc<string>('createrawtransaction', [inputs, outputs])
+}
+
+export async function fundRawTransaction(
+  hex: string,
+  options: FundRawOptions = {},
+): Promise<FundRawResult> {
+  return callBitcoinRpc<FundRawResult>('fundrawtransaction', [hex, options])
+}
+
+export async function signRawTransaction(hex: string): Promise<SignRawResult> {
+  return callBitcoinRpc<SignRawResult>('signrawtransactionwithwallet', [hex])
+}
+
+export async function sendRawTransaction(hex: string): Promise<string> {
+  return callBitcoinRpc<string>('sendrawtransaction', [hex])
 }

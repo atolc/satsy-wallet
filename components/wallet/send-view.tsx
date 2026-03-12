@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
@@ -44,8 +44,23 @@ export function SendView() {
   const isLn = isLightningInvoice(recipient)
   const balanceBtc = satsToBtc(balanceSats)
 
-  const estimatedFeeSats = { low: 500, medium: 1500, high: 5000 }
-  const feeSats = isLn ? 0 : estimatedFeeSats[priority]
+  const [feeRates, setFeeRates] = useState({ low: 500, medium: 1500, high: 5000 })
+  useEffect(() => {
+    fetch('/api/wallet/fees', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.ok && data.fees) {
+          const TYPICAL_TX_VBYTES = 220
+          setFeeRates({
+            high: data.fees.high.satPerVb * TYPICAL_TX_VBYTES,
+            medium: data.fees.medium.satPerVb * TYPICAL_TX_VBYTES,
+            low: data.fees.low.satPerVb * TYPICAL_TX_VBYTES,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
+  const feeSats = isLn ? 0 : feeRates[priority]
   const feeBtc = satsToBtc(feeSats)
   const feeUSD = feeBtc * btcPrice
 
@@ -141,35 +156,37 @@ export function SendView() {
           )}
         </div>
 
-        {/* Amount */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label className="text-sm text-muted-foreground">Amount</Label>
-            <button
-              onClick={() => setAmount(satsToBtc(balanceSats - feeSats).toFixed(8))}
-              className="text-xs text-primary hover:underline"
-            >
-              Send Max
-            </button>
+        {/* Amount — hidden for Lightning invoices (amount is embedded in the BOLT11) */}
+        {!isLn && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-sm text-muted-foreground">Amount</Label>
+              <button
+                onClick={() => setAmount(satsToBtc(balanceSats - feeSats).toFixed(8))}
+                className="text-xs text-primary hover:underline"
+              >
+                Send Max
+              </button>
+            </div>
+            <div className="relative">
+              <Input
+                type="number"
+                placeholder="0.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50 pr-16 focus:border-primary focus:ring-primary/20"
+              />
+              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+                BTC
+              </span>
+            </div>
+            {amountNum > 0 && (
+              <p className="text-xs text-muted-foreground">
+                ≈ {formatFiat(amountNum * btcPrice)} {settings.currency}
+              </p>
+            )}
           </div>
-          <div className="relative">
-            <Input
-              type="number"
-              placeholder="0.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50 pr-16 focus:border-primary focus:ring-primary/20"
-            />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-              BTC
-            </span>
-          </div>
-          {amountNum > 0 && (
-            <p className="text-xs text-muted-foreground">
-              ≈ {formatFiat(amountNum * btcPrice)} {settings.currency}
-            </p>
-          )}
-        </div>
+        )}
 
         <div className="space-y-2">
           <Label className="text-sm text-muted-foreground">Transaction Priority</Label>
@@ -270,18 +287,29 @@ export function SendView() {
                     <span className="text-muted-foreground">To</span>
                     <span className="text-foreground font-mono text-xs truncate max-w-[180px]">{recipient}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Amount</span>
-                    <span className="text-foreground">{amount} BTC</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Fee</span>
-                    <span className="text-foreground">{feeBtc.toFixed(8)} BTC</span>
-                  </div>
-                  <div className="pt-2 border-t border-border flex justify-between font-medium">
-                    <span className="text-foreground">Total</span>
-                    <span className="text-primary">{total.toFixed(8)} BTC</span>
-                  </div>
+                  {isLn ? (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Amount</span>
+                      <span className="text-foreground text-xs italic">From invoice</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Amount</span>
+                        <span className="text-foreground">{amount} BTC</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Fee</span>
+                        <span className="text-foreground">{feeBtc.toFixed(8)} BTC</span>
+                      </div>
+                    </>
+                  )}
+                  {!isLn && (
+                    <div className="pt-2 border-t border-border flex justify-between font-medium">
+                      <span className="text-foreground">Total</span>
+                      <span className="text-primary">{total.toFixed(8)} BTC</span>
+                    </div>
+                  )}
                 </div>
               </div>
               <DialogFooter className="flex-col sm:flex-row gap-2">
