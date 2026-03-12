@@ -15,8 +15,8 @@ function LoginForm() {
   const router = useRouter()
   const { login } = useAuth()
 
-  const [email, setEmail] = useState('demo@satsywallet.com')
-  const [password, setPassword] = useState('satsy2026')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -112,11 +112,6 @@ function LoginForm() {
               </span>
             )}
           </Button>
-
-          {/* Hint */}
-          <p className="text-xs text-center text-muted-foreground pt-1">
-            Credentials are pre-filled for demo access.
-          </p>
         </form>
 
         {/* Register link */}

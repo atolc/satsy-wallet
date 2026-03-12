@@ -24,14 +24,15 @@ function RegisterForm() {
   const [error, setError] = useState('')
 
   const passwordsMatch = password.length > 0 && password === confirmPassword
-  const passwordStrong = password.length >= 8
+  const passwordStrong =
+    password.length >= 8 && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
 
     if (!passwordStrong) {
-      setError('Password must be at least 8 characters.')
+      setError('Password must have 8+ chars, uppercase, lowercase, and number.')
       return
     }
     if (!passwordsMatch) {
@@ -116,7 +117,9 @@ function RegisterForm() {
             {password.length > 0 && (
               <div className={`flex items-center gap-1.5 text-xs ${passwordStrong ? 'text-primary' : 'text-muted-foreground'}`}>
                 {passwordStrong && <Check className="w-3 h-3" />}
-                {passwordStrong ? 'Strong password' : 'At least 8 characters required'}
+                {passwordStrong
+                  ? 'Strong password'
+                  : 'Use 8+ chars, uppercase, lowercase, and number'}
               </div>
             )}
           </div>

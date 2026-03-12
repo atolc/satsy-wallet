@@ -1,65 +1,157 @@
 "use client"
 
-import { createContext, useContext, useState, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 
 type User = {
+  id: string
   email: string
-  name: string
+  name: string | null
 }
 
 type AuthContextType = {
   user: User | null
   isAuthenticated: boolean
+  isLoadingSession: boolean
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>
   register: (name: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>
-  logout: () => void
+  logout: () => Promise<void>
 }
 
-const STATIC_CREDENTIALS = {
-  email: 'demo@satsywallet.com',
-  password: 'satsy2026',
-  name: 'Alex Mercer',
+type AuthApiSuccess = {
+  ok: true
+  user: User
+}
+
+type AuthApiError = {
+  ok: false
+  message: string
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
   isAuthenticated: false,
+  isLoadingSession: false,
   login: async () => ({ success: false }),
   register: async () => ({ success: false }),
-  logout: () => {},
+  logout: async () => {},
 })
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  const [isLoadingSession, setIsLoadingSession] = useState(true)
 
-  const login = async (email: string, password: string) => {
-    // Simulate async call
-    await new Promise((resolve) => setTimeout(resolve, 800))
+  useEffect(() => {
+    let mounted = true
 
-    if (
-      email.toLowerCase() === STATIC_CREDENTIALS.email &&
-      password === STATIC_CREDENTIALS.password
-    ) {
-      setUser({ email: STATIC_CREDENTIALS.email, name: STATIC_CREDENTIALS.name })
-      return { success: true }
+    async function loadSession() {
+      try {
+        const response = await fetch('/api/auth/session', {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+        })
+
+        const data = (await response.json()) as
+          | { authenticated: boolean; user: User | null }
+          | AuthApiError
+
+        if (!mounted) {
+          return
+        }
+
+        if ('authenticated' in data && data.authenticated && data.user) {
+          setUser(data.user)
+          return
+        }
+
+        setUser(null)
+      } catch {
+        if (mounted) {
+          setUser(null)
+        }
+      } finally {
+        if (mounted) {
+          setIsLoadingSession(false)
+        }
+      }
     }
 
-    return { success: false, error: 'Invalid email or password.' }
+    void loadSession()
+
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  const login = async (email: string, password: string) => {
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ email, password }),
+      })
+
+      const data = (await response.json()) as AuthApiSuccess | AuthApiError
+
+      if (!response.ok || !data.ok) {
+        return {
+          success: false,
+          error: 'message' in data ? data.message : 'Invalid email or password.',
+        }
+      }
+
+      setUser(data.user)
+      return { success: true }
+    } catch {
+      return { success: false, error: 'Unable to sign in right now. Please try again.' }
+    }
   }
 
-  const register = async (name: string, email: string, _password: string) => {
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    // Scaffolding: auto-accept any registration
-    setUser({ email, name })
-    return { success: true }
+  const register = async (name: string, email: string, password: string) => {
+    try {
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ name, email, password }),
+      })
+
+      const data = (await response.json()) as AuthApiSuccess | AuthApiError
+
+      if (!response.ok || !data.ok) {
+        return {
+          success: false,
+          error: 'message' in data ? data.message : 'Unable to create your account.',
+        }
+      }
+
+      setUser(data.user)
+      return { success: true }
+    } catch {
+      return { success: false, error: 'Unable to register right now. Please try again.' }
+    }
   }
 
-  const logout = () => {
-    setUser(null)
+  const logout = async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      })
+    } finally {
+      setUser(null)
+    }
   }
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, isAuthenticated: !!user, isLoadingSession, login, register, logout }}
+    >
       {children}
     </AuthContext.Provider>
   )

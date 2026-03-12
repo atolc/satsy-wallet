@@ -1,4 +1,10 @@
 import { PrismaClient } from '@prisma/client'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { Pool } from 'pg'
+import { getServerEnv } from '@/lib/server/config/env'
+
+const env = getServerEnv()
+const adapter = new PrismaPg(new Pool({ connectionString: env.DATABASE_URL }))
 
 declare global {
   var prisma: PrismaClient | undefined
@@ -7,9 +13,10 @@ declare global {
 export const prisma =
   globalThis.prisma ??
   new PrismaClient({
-    log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
+    adapter,
+    log: env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
   })
 
-if (process.env.NODE_ENV !== 'production') {
+if (env.NODE_ENV !== 'production') {
   globalThis.prisma = prisma
 }

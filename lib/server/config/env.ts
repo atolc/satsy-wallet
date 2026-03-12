@@ -13,6 +13,8 @@ type RequiredEnvKey = (typeof requiredEnv)[number]
 type ServerEnv = {
   NODE_ENV: string
   APP_URL: string
+  AUTH_SESSION_SECRET: string
+  AUTH_SESSION_TTL_DAYS: string
   DATABASE_URL: string
   POSTGRES_HOST: string
   POSTGRES_PORT: string
@@ -61,6 +63,8 @@ export function getServerEnv(): ServerEnv {
   cachedEnv = {
     NODE_ENV: process.env.NODE_ENV ?? 'development',
     APP_URL: process.env.APP_URL ?? 'http://localhost:3000',
+    AUTH_SESSION_SECRET: process.env.AUTH_SESSION_SECRET ?? '',
+    AUTH_SESSION_TTL_DAYS: process.env.AUTH_SESSION_TTL_DAYS ?? '30',
     DATABASE_URL: process.env.DATABASE_URL as string,
     POSTGRES_HOST: process.env.POSTGRES_HOST ?? 'localhost',
     POSTGRES_PORT: process.env.POSTGRES_PORT as string,
