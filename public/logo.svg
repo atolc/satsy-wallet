@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80" width="300" height="80">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7931A" />
+      <stop offset="100%" stop-color="#E86E00" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(10, 10)">
+    <rect x="0" y="0" width="60" height="60" rx="14" fill="url(#grad1)" />
+    <path d="M36 12 L16 34 L32 34 L24 48 L44 24 L28 24 Z" fill="white" />
+  </g>
+  <text x="85" y="52" font-family="system-ui, -apple-system, sans-serif" font-size="42" font-weight="800" fill="#111827" letter-spacing="-1.5">Satsy</text>
+</svg>
