@@ -16,16 +16,16 @@ model User {
   updatedAt    DateTime @updatedAt
 
   sessions Session[]
-  wallets  Wallet[]
+  wallet   Wallet?
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
-  tokenHash String   @unique
-  expiresAt DateTime
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
   lastUsedAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -35,32 +35,70 @@ model Session {
 }
 
 model Wallet {
-  id            String   @id @default(cuid())
-  userId        String
-  network       String
-  label         String?
-  bitcoinAddr   String
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  label     String   @default("Default Wallet")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addresses    WalletAddress[]
   transactions Transaction[]
-
-  @@index([userId])
+  invoices     LnInvoice[]
 }
 
-model Transaction {
-  id          String   @id @default(cuid())
-  walletId    String
-  txHash      String   @unique
-  direction   String
-  amountSats  BigInt
-  feeSats     BigInt?
-  status      String
-  createdAt   DateTime @default(now())
+model WalletAddress {
+  id        String   @id @default(cuid())
+  walletId  String
+  address   String   @unique
+  label     String?
+  createdAt DateTime @default(now())
 
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
 
   @@index([walletId])
+}
+
+model Transaction {
+  id            String   @id @default(cuid())
+  walletId      String
+  paymentType   String   // "onchain" | "lightning"
+  direction     String   // "send" | "receive"
+  amountSats    BigInt
+  feeSats       BigInt   @default(0)
+  status        String   @default("pending") // "pending" | "confirmed" | "failed"
+  txHash        String?  // on-chain tx hash
+  paymentHash   String?  // lightning payment hash
+  address       String?  // destination/source address
+  memo          String?
+  confirmations Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+  @@index([status])
+  @@index([paymentType])
+  @@index([txHash])
+  @@index([paymentHash])
+}
+
+model LnInvoice {
+  id             String    @id @default(cuid())
+  walletId       String
+  paymentHash    String    @unique
+  paymentRequest String
+  amountSats     BigInt
+  memo           String?
+  status         String    @default("open") // "open" | "settled" | "cancelled" | "expired"
+  expiresAt      DateTime
+  settledAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+  @@index([status])
 }

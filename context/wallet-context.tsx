@@ -1,17 +1,22 @@
 "use client"
 
-import { createContext, useContext, useState, ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
+
+// ── Types ──
 
 export type Transaction = {
   id: string
-  type: 'send' | 'receive'
-  asset: 'BTC'
-  amount: number
-  address: string
-  date: Date
-  status: 'confirmed' | 'pending'
-  confirmations?: number
-  hash: string
+  paymentType: 'onchain' | 'lightning'
+  direction: 'send' | 'receive'
+  amountSats: string
+  feeSats: string
+  status: 'pending' | 'confirmed' | 'failed'
+  txHash: string | null
+  paymentHash: string | null
+  address: string | null
+  memo: string | null
+  confirmations: number
+  createdAt: string
 }
 
 export type Currency = 'USD' | 'EUR' | 'GBP' | 'JPY' | 'MXN'
@@ -30,7 +35,7 @@ export type Settings = {
   security: {
     biometric: boolean
     twoFactor: boolean
-    sessionTimeout: number // minutes
+    sessionTimeout: number
     hideBalance: boolean
   }
   privacy: {
@@ -44,19 +49,27 @@ export type Settings = {
 }
 
 type WalletState = {
-  isConnected: boolean
+  isLoading: boolean
+  error: string | null
   network: 'mainnet' | 'testnet'
-  btcBalance: number
+  balanceSats: number
+  pendingSats: number
   btcPrice: number
   btcAddress: string
   transactions: Transaction[]
   settings: Settings
 }
 
+type SendResult = { ok: true; txHash?: string; paymentHash?: string } | { ok: false; error: string }
+type InvoiceResult = { ok: true; paymentRequest: string; paymentHash: string } | { ok: false; error: string }
+
 type WalletContextType = WalletState & {
   setNetwork: (network: 'mainnet' | 'testnet') => void
-  connectWallet: () => void
-  disconnectWallet: () => void
+  refreshWallet: () => Promise<void>
+  sendBitcoin: (address: string, amountSats: number, feePriority: string, memo?: string) => Promise<SendResult>
+  payLnInvoice: (paymentRequest: string) => Promise<SendResult>
+  createInvoice: (amountSats: number, memo?: string) => Promise<InvoiceResult>
+  generateNewAddress: () => Promise<string | null>
   updateSettings: (settings: Partial<Settings>) => void
   updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => void
   updateSecuritySettings: (security: Partial<Settings['security']>) => void
@@ -64,52 +77,13 @@ type WalletContextType = WalletState & {
   updateDisplaySettings: (display: Partial<Settings['display']>) => void
 }
 
-const mockTransactions: Transaction[] = [
-  {
-    id: '1',
-    type: 'receive',
-    asset: 'BTC',
-    amount: 0.0234,
-    address: '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy',
-    date: new Date(Date.now() - 1000 * 60 * 30),
-    status: 'confirmed',
-    confirmations: 6,
-    hash: '7a91f5d8c3b2e1a09f8d7c6b5a4e3d2c1b0a9f8e7d6c5b4a3e2d1c0b9a8f7e6d5'
-  },
-  {
-    id: '2',
-    type: 'send',
-    asset: 'BTC',
-    amount: 0.0051,
-    address: 'bc1q9v8w2m0x6evv7k5g9f2h3w4d8j6qf0r8m2l5dt',
-    date: new Date(Date.now() - 1000 * 60 * 60 * 2),
-    status: 'confirmed',
-    confirmations: 18,
-    hash: '5f3d9a2b8c1e4f7d0a6c9e2b3f1d4c8a7e5b2d6f9a1c3e8b0d4f7a2c6e1b9d3'
-  },
-  {
-    id: '3',
-    type: 'receive',
-    asset: 'BTC',
-    amount: 0.01,
-    address: 'bc1q0xj4a7u9y2m8c5p3v6k1d4r7f9n2w5s8e0h3jt',
-    date: new Date(Date.now() - 1000 * 60 * 60 * 24),
-    status: 'confirmed',
-    confirmations: 144,
-    hash: '2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4'
-  },
-  {
-    id: '4',
-    type: 'send',
-    asset: 'BTC',
-    amount: 0.0012,
-    address: '3FkJ8n7uV2b6qQ9rY4tM1pC5xW3zR8aH2L',
-    date: new Date(Date.now() - 1000 * 60 * 60 * 48),
-    status: 'pending',
-    confirmations: 2,
-    hash: '9c2f7a4d1b8e3f6a0d5c2b7e9a4f1d8b3c6e0a7d2f5b9c1e4a8d3f6b0c2e7a1'
-  },
-]
+// ── Helpers ──
+
+function satsToNumber(sats: string): number {
+  return Number(sats) || 0
+}
+
+// ── Defaults ──
 
 const defaultSettings: Settings = {
   currency: 'USD',
@@ -139,88 +113,240 @@ const defaultSettings: Settings = {
 
 const WalletContext = createContext<WalletContextType | undefined>(undefined)
 
+// ── Provider ──
+
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<WalletState>({
-    isConnected: true,
+    isLoading: true,
+    error: null,
     network: 'mainnet',
-    btcBalance: 0.0847,
-    btcPrice: 67432.18,
-    btcAddress: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
-    transactions: mockTransactions,
+    balanceSats: 0,
+    pendingSats: 0,
+    btcPrice: 0,
+    btcAddress: '',
+    transactions: [],
     settings: defaultSettings,
   })
 
+  const fetchWallet = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wallet', { credentials: 'include', cache: 'no-store' })
+      const data = await res.json()
+
+      if (data.ok && data.wallet) {
+        setState((prev) => ({
+          ...prev,
+          isLoading: false,
+          error: null,
+          balanceSats: satsToNumber(data.wallet.balanceSats),
+          pendingSats: satsToNumber(data.wallet.pendingSats),
+          btcAddress: data.wallet.address || prev.btcAddress,
+        }))
+      } else {
+        setState((prev) => ({ ...prev, isLoading: false, error: data.message || null }))
+      }
+    } catch {
+      setState((prev) => ({ ...prev, isLoading: false, error: 'Unable to load wallet.' }))
+    }
+  }, [])
+
+  const fetchTransactions = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wallet/transactions?limit=50', {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+      const data = await res.json()
+
+      if (data.ok && data.transactions) {
+        setState((prev) => ({ ...prev, transactions: data.transactions }))
+      }
+    } catch {
+      // Silently fail – transactions list stays as-is
+    }
+  }, [])
+
+  const fetchBtcPrice = useCallback(async () => {
+    try {
+      const res = await fetch(
+        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd',
+        { cache: 'no-store' },
+      )
+      const data = await res.json()
+      if (data?.bitcoin?.usd) {
+        setState((prev) => ({ ...prev, btcPrice: data.bitcoin.usd }))
+      }
+    } catch {
+      // Price is optional; keep previous value
+    }
+  }, [])
+
+  const refreshWallet = useCallback(async () => {
+    await Promise.all([fetchWallet(), fetchTransactions(), fetchBtcPrice()])
+  }, [fetchWallet, fetchTransactions, fetchBtcPrice])
+
+  useEffect(() => {
+    void refreshWallet()
+  }, [refreshWallet])
+
+  // ── Actions ──
+
+  const sendBitcoin = async (
+    address: string,
+    amountSats: number,
+    feePriority: string,
+    memo?: string,
+  ): Promise<SendResult> => {
+    try {
+      const res = await fetch('/api/wallet/send', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address, amountSats, feePriority, memo }),
+      })
+      const data = await res.json()
+
+      if (data.ok) {
+        void refreshWallet()
+        return { ok: true, txHash: data.transaction?.txHash }
+      }
+      return { ok: false, error: data.message || 'Send failed.' }
+    } catch {
+      return { ok: false, error: 'Network error. Please try again.' }
+    }
+  }
+
+  const payLnInvoice = async (paymentRequest: string): Promise<SendResult> => {
+    try {
+      const res = await fetch('/api/wallet/lightning/pay', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentRequest }),
+      })
+      const data = await res.json()
+
+      if (data.ok) {
+        void refreshWallet()
+        return { ok: true, paymentHash: data.payment?.paymentHash }
+      }
+      return { ok: false, error: data.message || 'Payment failed.' }
+    } catch {
+      return { ok: false, error: 'Network error. Please try again.' }
+    }
+  }
+
+  const createInvoice = async (
+    amountSats: number,
+    memo?: string,
+  ): Promise<InvoiceResult> => {
+    try {
+      const res = await fetch('/api/wallet/lightning/invoice', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amountSats, memo }),
+      })
+      const data = await res.json()
+
+      if (data.ok && data.invoice) {
+        return {
+          ok: true,
+          paymentRequest: data.invoice.paymentRequest,
+          paymentHash: data.invoice.paymentHash,
+        }
+      }
+      return { ok: false, error: data.message || 'Invoice creation failed.' }
+    } catch {
+      return { ok: false, error: 'Network error. Please try again.' }
+    }
+  }
+
+  const generateNewAddress = async (): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/wallet/address', {
+        method: 'POST',
+        credentials: 'include',
+      })
+      const data = await res.json()
+
+      if (data.ok && data.address) {
+        setState((prev) => ({ ...prev, btcAddress: data.address }))
+        return data.address
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  // ── Settings ──
+
   const setNetwork = (network: 'mainnet' | 'testnet') => {
-    setState(prev => ({ ...prev, network }))
-  }
-
-  const connectWallet = () => {
-    setState(prev => ({ ...prev, isConnected: true }))
-  }
-
-  const disconnectWallet = () => {
-    setState(prev => ({ ...prev, isConnected: false }))
+    setState((prev) => ({ ...prev, network }))
   }
 
   const updateSettings = (newSettings: Partial<Settings>) => {
-    setState(prev => ({ 
-      ...prev, 
-      settings: { ...prev.settings, ...newSettings } 
-    }))
+    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...newSettings } }))
   }
 
   const updateNotificationSettings = (notifications: Partial<Settings['notifications']>) => {
-    setState(prev => ({
+    setState((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
-        notifications: { ...prev.settings.notifications, ...notifications }
-      }
+        notifications: { ...prev.settings.notifications, ...notifications },
+      },
     }))
   }
 
   const updateSecuritySettings = (security: Partial<Settings['security']>) => {
-    setState(prev => ({
+    setState((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
-        security: { ...prev.settings.security, ...security }
-      }
+        security: { ...prev.settings.security, ...security },
+      },
     }))
   }
 
   const updatePrivacySettings = (privacy: Partial<Settings['privacy']>) => {
-    setState(prev => ({
+    setState((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
-        privacy: { ...prev.settings.privacy, ...privacy }
-      }
+        privacy: { ...prev.settings.privacy, ...privacy },
+      },
     }))
   }
 
   const updateDisplaySettings = (display: Partial<Settings['display']>) => {
-    setState(prev => ({
+    setState((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
-        display: { ...prev.settings.display, ...display }
-      }
+        display: { ...prev.settings.display, ...display },
+      },
     }))
   }
 
   return (
-    <WalletContext.Provider value={{ 
-      ...state, 
-      setNetwork, 
-      connectWallet, 
-      disconnectWallet,
-      updateSettings,
-      updateNotificationSettings,
-      updateSecuritySettings,
-      updatePrivacySettings,
-      updateDisplaySettings,
-    }}>
+    <WalletContext.Provider
+      value={{
+        ...state,
+        setNetwork,
+        refreshWallet,
+        sendBitcoin,
+        payLnInvoice,
+        createInvoice,
+        generateNewAddress,
+        updateSettings,
+        updateNotificationSettings,
+        updateSecuritySettings,
+        updatePrivacySettings,
+        updateDisplaySettings,
+      }}
+    >
       {children}
     </WalletContext.Provider>
   )

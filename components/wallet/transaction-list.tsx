@@ -1,13 +1,17 @@
 "use client"
 
 import { useWallet, Transaction } from '@/context/wallet-context'
-import { ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2 } from 'lucide-react'
+import { ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useState, useEffect } from 'react'
 
 type TransactionListProps = {
   limit?: number
   showHeader?: boolean
+}
+
+function satsToBtc(sats: string) {
+  return (Number(sats) / 1e8).toFixed(8)
 }
 
 export function TransactionList({ limit, showHeader = true }: TransactionListProps) {
@@ -20,9 +24,10 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
 
   const displayTransactions = limit ? transactions.slice(0, limit) : transactions
 
-  const formatDate = (date: Date) => {
+  const formatDate = (iso: string) => {
     if (!mounted) return '...'
-    
+
+    const date = new Date(iso)
     const now = new Date()
     const diff = now.getTime() - date.getTime()
     const minutes = Math.floor(diff / (1000 * 60))
@@ -35,31 +40,21 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   }
 
-  const truncateAddress = (address: string) => {
+  const truncateAddress = (address: string | null) => {
+    if (!address) return '—'
     if (address.length <= 16) return address
     return `${address.slice(0, 6)}...${address.slice(-4)}`
   }
 
-  const getTypeIcon = (type: Transaction['type']) => {
-    switch (type) {
-      case 'send':
-        return ArrowUpRight
-      case 'receive':
-        return ArrowDownLeft
-    }
+  const getTypeIcon = (tx: Transaction) => {
+    if (tx.paymentType === 'lightning') return Zap
+    return tx.direction === 'send' ? ArrowUpRight : ArrowDownLeft
   }
 
-  const getTypeColor = (type: Transaction['type']) => {
-    switch (type) {
-      case 'send':
-        return 'text-destructive bg-destructive/10'
-      case 'receive':
-        return 'text-primary bg-primary/10'
-    }
-  }
-
-  const getAssetColor = (asset: Transaction['asset']) => {
-    return 'text-orange-500'
+  const getTypeColor = (direction: Transaction['direction']) => {
+    return direction === 'send'
+      ? 'text-destructive bg-destructive/10'
+      : 'text-primary bg-primary/10'
   }
 
   if (displayTransactions.length === 0) {
@@ -82,7 +77,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
       )}
       <div className="divide-y divide-border">
         {displayTransactions.map((tx) => {
-          const TypeIcon = getTypeIcon(tx.type)
+          const TypeIcon = getTypeIcon(tx)
           return (
             <div
               key={tx.id}
@@ -92,7 +87,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
                 {/* Icon */}
                 <div className={cn(
                   "w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center shrink-0",
-                  getTypeColor(tx.type)
+                  getTypeColor(tx.direction)
                 )}>
                   <TypeIcon className="w-4 h-4 md:w-5 md:h-5" />
                 </div>
@@ -101,19 +96,20 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium text-foreground capitalize truncate">
-                      {tx.type === 'send' ? 'Sent' : 'Received'}
+                      {tx.direction === 'send' ? 'Sent' : 'Received'}
+                      {tx.paymentType === 'lightning' ? ' (LN)' : ''}
                     </p>
                     <p className={cn(
                       "text-sm font-semibold shrink-0",
-                      tx.type === 'send' ? 'text-destructive' : 'text-primary'
+                      tx.direction === 'send' ? 'text-destructive' : 'text-primary'
                     )}>
-                      {tx.type === 'send' ? '-' : '+'}
-                      {tx.amount} <span className={getAssetColor(tx.asset)}>{tx.asset}</span>
+                      {tx.direction === 'send' ? '-' : '+'}
+                      {satsToBtc(tx.amountSats)} <span className="text-orange-500">BTC</span>
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-2 mt-0.5">
                     <p className="text-xs text-muted-foreground truncate">
-                      {truncateAddress(tx.address)}
+                      {truncateAddress(tx.address || tx.paymentHash)}
                     </p>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {tx.status === 'confirmed' ? (
@@ -121,7 +117,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
                       ) : (
                         <Clock className="w-3 h-3 text-orange-500" />
                       )}
-                      <span className="text-xs text-muted-foreground">{formatDate(tx.date)}</span>
+                      <span className="text-xs text-muted-foreground">{formatDate(tx.createdAt)}</span>
                     </div>
                   </div>
                 </div>

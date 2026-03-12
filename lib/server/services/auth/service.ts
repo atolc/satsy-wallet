@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { cookies } from 'next/headers'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db/prisma'
 import { getServerEnv } from '@/lib/server/config/env'
@@ -309,4 +310,16 @@ export function buildClearedSessionCookieOptions() {
     path: '/',
     expires: new Date(0),
   }
+}
+
+/**
+ * Read the session cookie from the current request and return the
+ * authenticated user, or `null` when the session is missing / expired.
+ */
+export async function getAuthenticatedUser(): Promise<AuthUser | null> {
+  const cookieStore = await cookies()
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value
+  if (!token) return null
+  const state = await getSessionStateByToken(token)
+  return state?.user ?? null
 }

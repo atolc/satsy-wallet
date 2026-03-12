@@ -13,50 +13,73 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { ArrowLeft, AlertCircle, Check, Loader2 } from 'lucide-react'
+import { ArrowLeft, AlertCircle, Check, Loader2, Zap } from 'lucide-react'
 
 type SendViewProps = {
   onBack: () => void
 }
 
+function satsToBtc(sats: number) {
+  return sats / 1e8
+}
+
+function isLightningInvoice(input: string) {
+  const lower = input.trim().toLowerCase()
+  return lower.startsWith('lnbc') || lower.startsWith('lntb') || lower.startsWith('lnbcrt')
+}
+
+function isValidBtcAddress(addr: string) {
+  if (!addr) return false
+  return addr.startsWith('bc1') || addr.startsWith('3') || addr.startsWith('1') || addr.startsWith('tb1')
+}
+
 export function SendView({ onBack }: SendViewProps) {
-  const { btcBalance, btcPrice } = useWallet()
-  const asset = 'BTC'
+  const { balanceSats, btcPrice, sendBitcoin, payLnInvoice } = useWallet()
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
   const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium')
   const [showConfirm, setShowConfirm] = useState(false)
   const [isSending, setIsSending] = useState(false)
   const [isComplete, setIsComplete] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
 
-  const balance = btcBalance
+  const isLn = isLightningInvoice(recipient)
+  const balanceBtc = satsToBtc(balanceSats)
 
-  const fees = {
-    low: 0.00001,
-    medium: 0.00002,
-    high: 0.00005,
-  }
-
-  const fee = fees[priority]
-  const feeUSD = fee * btcPrice
+  const estimatedFeeSats = { low: 500, medium: 1500, high: 5000 }
+  const feeSats = isLn ? 0 : estimatedFeeSats[priority]
+  const feeBtc = satsToBtc(feeSats)
+  const feeUSD = feeBtc * btcPrice
 
   const amountNum = parseFloat(amount) || 0
-  const total = amountNum + fee
+  const amountSats = Math.round(amountNum * 1e8)
+  const total = amountNum + feeBtc
   const totalUSD = total * btcPrice
 
-  const isValidAddress = () => {
-    if (!recipient) return false
-    return recipient.startsWith('bc1') || recipient.startsWith('3') || recipient.startsWith('1')
-  }
-
-  const canSend = isValidAddress() && amountNum > 0 && total <= balance
+  const canSend = (() => {
+    if (isLn) return recipient.trim().length > 10
+    return isValidBtcAddress(recipient) && amountNum > 0 && Math.round(total * 1e8) <= balanceSats
+  })()
 
   const handleSend = async () => {
     setIsSending(true)
-    // Simulate transaction
-    await new Promise(resolve => setTimeout(resolve, 2000))
+    setSendError(null)
+
+    let result: { ok: boolean; error?: string }
+
+    if (isLn) {
+      result = await payLnInvoice(recipient.trim())
+    } else {
+      result = await sendBitcoin(recipient.trim(), amountSats, priority)
+    }
+
     setIsSending(false)
-    setIsComplete(true)
+
+    if (result.ok) {
+      setIsComplete(true)
+    } else {
+      setSendError(result.error || 'Transaction failed.')
+    }
   }
 
   const resetForm = () => {
@@ -64,6 +87,7 @@ export function SendView({ onBack }: SendViewProps) {
     setAmount('')
     setShowConfirm(false)
     setIsComplete(false)
+    setSendError(null)
     onBack()
   }
 
@@ -91,21 +115,27 @@ export function SendView({ onBack }: SendViewProps) {
             Bitcoin (BTC)
           </div>
           <p className="text-xs text-muted-foreground">
-            Available: {balance.toLocaleString('en-US', { maximumFractionDigits: 8 })} BTC
+            Available: {balanceBtc.toFixed(8)} BTC ({balanceSats.toLocaleString()} sats)
           </p>
         </div>
 
         {/* Recipient */}
         <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">Recipient Address</Label>
+          <Label className="text-sm text-muted-foreground">Recipient Address or Lightning Invoice</Label>
           <Input
             type="text"
-            placeholder="bc1q..., 3..., or 1..."
+            placeholder="bc1q..., 3..., 1..., or lnbc..."
             value={recipient}
             onChange={(e) => setRecipient(e.target.value)}
             className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:ring-primary/20"
           />
-          {recipient && !isValidAddress() && (
+          {isLn && (
+            <p className="text-xs text-primary flex items-center gap-1">
+              <Zap className="w-3 h-3" />
+              Lightning invoice detected — instant payment
+            </p>
+          )}
+          {recipient && !isLn && !isValidBtcAddress(recipient) && (
             <p className="text-xs text-destructive flex items-center gap-1">
               <AlertCircle className="w-3 h-3" />
               Invalid Bitcoin address
@@ -118,7 +148,7 @@ export function SendView({ onBack }: SendViewProps) {
           <div className="flex items-center justify-between">
             <Label className="text-sm text-muted-foreground">Amount</Label>
             <button
-              onClick={() => setAmount((balance - fee).toString())}
+              onClick={() => setAmount(satsToBtc(balanceSats - feeSats).toFixed(8))}
               className="text-xs text-primary hover:underline"
             >
               Send Max
@@ -133,7 +163,7 @@ export function SendView({ onBack }: SendViewProps) {
               className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50 pr-16 focus:border-primary focus:ring-primary/20"
             />
             <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-              {asset}
+              BTC
             </span>
           </div>
           {amountNum > 0 && (
@@ -145,29 +175,36 @@ export function SendView({ onBack }: SendViewProps) {
 
         <div className="space-y-2">
           <Label className="text-sm text-muted-foreground">Transaction Priority</Label>
-          <div className="grid grid-cols-3 gap-2">
-            {(['low', 'medium', 'high'] as const).map((p) => (
-              <button
-                key={p}
-                onClick={() => setPriority(p)}
-                className={`py-2.5 px-3 rounded-lg text-xs font-medium transition-colors ${
-                  priority === p
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-secondary text-muted-foreground hover:bg-secondary/80'
-                }`}
-              >
-                <span className="block capitalize">{p}</span>
-                <span className="block mt-0.5 opacity-70">~{p === 'low' ? '60' : p === 'medium' ? '30' : '10'} min</span>
-              </button>
-            ))}
-          </div>
+          {isLn ? (
+            <div className="bg-secondary rounded-lg p-3 text-xs text-muted-foreground flex items-center gap-2">
+              <Zap className="w-4 h-4 text-primary" />
+              Lightning payments are instant — no on-chain fee required.
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {(['low', 'medium', 'high'] as const).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setPriority(p)}
+                  className={`py-2.5 px-3 rounded-lg text-xs font-medium transition-colors ${
+                    priority === p
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-secondary text-muted-foreground hover:bg-secondary/80'
+                  }`}
+                >
+                  <span className="block capitalize">{p}</span>
+                  <span className="block mt-0.5 opacity-70">~{p === 'low' ? '60' : p === 'medium' ? '30' : '10'} min</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Fee Summary */}
         <div className="bg-background rounded-lg p-3 md:p-4 space-y-2">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Network Fee</span>
-            <span className="text-foreground">{fee} BTC</span>
+            <span className="text-foreground">{feeBtc.toFixed(8)} BTC</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Fee in USD</span>
@@ -176,7 +213,7 @@ export function SendView({ onBack }: SendViewProps) {
           <div className="pt-2 border-t border-border flex justify-between">
             <span className="text-sm font-medium text-foreground">Total</span>
             <div className="text-right">
-              <p className="text-sm font-bold text-foreground">{total.toLocaleString('en-US', { maximumFractionDigits: 8 })} {asset}</p>
+              <p className="text-sm font-bold text-foreground">{total.toFixed(8)} BTC</p>
               <p className="text-xs text-muted-foreground">~${totalUSD.toFixed(2)}</p>
             </div>
           </div>
@@ -184,11 +221,11 @@ export function SendView({ onBack }: SendViewProps) {
 
         {/* Submit */}
         <Button
-          onClick={() => setShowConfirm(true)}
+          onClick={() => { setSendError(null); setShowConfirm(true) }}
           disabled={!canSend}
           className="w-full h-12 bg-primary text-primary-foreground font-semibold hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground"
         >
-          Review & Sign
+          {isLn ? 'Pay Invoice' : 'Review & Sign'}
         </Button>
       </div>
 
@@ -237,19 +274,25 @@ export function SendView({ onBack }: SendViewProps) {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Amount</span>
-                    <span className="text-foreground">{amount} {asset}</span>
+                    <span className="text-foreground">{amount} BTC</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Fee</span>
-                    <span className="text-foreground">{fee} BTC</span>
+                    <span className="text-foreground">{feeBtc.toFixed(8)} BTC</span>
                   </div>
                   <div className="pt-2 border-t border-border flex justify-between font-medium">
                     <span className="text-foreground">Total</span>
-                    <span className="text-primary">{total.toFixed(8)} {asset}</span>
+                    <span className="text-primary">{total.toFixed(8)} BTC</span>
                   </div>
                 </div>
               </div>
               <DialogFooter className="flex-col sm:flex-row gap-2">
+                {sendError && (
+                  <p className="text-xs text-destructive text-center w-full flex items-center justify-center gap-1">
+                    <AlertCircle className="w-3 h-3" />
+                    {sendError}
+                  </p>
+                )}
                 <Button
                   variant="outline"
                   onClick={() => setShowConfirm(false)}
@@ -266,10 +309,10 @@ export function SendView({ onBack }: SendViewProps) {
                   {isSending ? (
                     <>
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Signing...
+                      {isLn ? 'Paying...' : 'Signing...'}
                     </>
                   ) : (
-                    'Sign & Send'
+                    isLn ? 'Pay Now' : 'Sign & Send'
                   )}
                 </Button>
               </DialogFooter>

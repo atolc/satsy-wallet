@@ -1,15 +1,22 @@
 "use client"
 
 import { useWallet } from '@/context/wallet-context'
-import { TrendingUp } from 'lucide-react'
+import { TrendingUp, Loader2 } from 'lucide-react'
+
+function satsToBtc(sats: number) {
+  return sats / 1e8
+}
 
 export function BalanceCard() {
-  const { btcBalance, btcPrice } = useWallet()
+  const { balanceSats, pendingSats, btcPrice, isLoading } = useWallet()
 
+  const btcBalance = satsToBtc(balanceSats)
+  const btcPending = satsToBtc(pendingSats)
   const totalUSD = btcBalance * btcPrice
   const btcUSD = btcBalance * btcPrice
 
   const formatUSD = (value: number) => {
+    if (!btcPrice) return '—'
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: 'USD',
@@ -18,10 +25,10 @@ export function BalanceCard() {
     }).format(value)
   }
 
-  const formatCrypto = (value: number, decimals: number = 4) => {
+  const formatBtc = (value: number) => {
     return value.toLocaleString('en-US', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      minimumFractionDigits: 8,
+      maximumFractionDigits: 8,
     })
   }
 
@@ -32,14 +39,21 @@ export function BalanceCard() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <p className="text-xs md:text-sm text-muted-foreground mb-1">Total Balance</p>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-foreground tracking-tight">
-              {formatUSD(totalUSD)}
-            </h2>
+            {isLoading ? (
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            ) : (
+              <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-foreground tracking-tight">
+                {formatUSD(totalUSD)}
+              </h2>
+            )}
           </div>
-          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 rounded-full self-start sm:self-auto">
-            <TrendingUp className="w-3.5 h-3.5 text-primary" />
-            <span className="text-xs font-medium text-primary">+2.4%</span>
-          </div>
+          {pendingSats > 0 && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-orange-500/10 rounded-full self-start sm:self-auto">
+              <span className="text-xs font-medium text-orange-500">
+                +{formatBtc(btcPending)} BTC pending
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -66,12 +80,15 @@ export function BalanceCard() {
             </div>
           </div>
           <div className="space-y-1">
-            <p className="text-lg md:text-xl font-bold text-foreground">{formatCrypto(btcBalance)} BTC</p>
+            <p className="text-lg md:text-xl font-bold text-foreground">{formatBtc(btcBalance)} BTC</p>
             <p className="text-xs md:text-sm text-muted-foreground">{formatUSD(btcUSD)}</p>
           </div>
-          <div className="mt-3 pt-3 border-t border-border">
+          <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              1 BTC = {formatUSD(btcPrice)}
+              {btcPrice ? `1 BTC = ${formatUSD(btcPrice)}` : 'Price unavailable'}
+            </p>
+            <p className="text-xs text-muted-foreground font-mono">
+              {balanceSats.toLocaleString()} sats
             </p>
           </div>
         </div>

@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react'
 import { useWallet, Transaction } from '@/context/wallet-context'
 import { Input } from '@/components/ui/input'
-import { ArrowLeft, ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2, Search, Filter, ExternalLink, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2, Search, Filter, ExternalLink, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
   Select,
@@ -17,41 +17,55 @@ type HistoryViewProps = {
   onBack: () => void
 }
 
+function satsToBtc(sats: string | number): string {
+  const n = typeof sats === 'string' ? parseInt(sats, 10) : sats
+  if (isNaN(n)) return '0.00000000'
+  return (n / 1e8).toFixed(8)
+}
+
+function truncateHash(hash: string | null, length: number = 8): string {
+  if (!hash) return '-'
+  if (hash.length <= length * 2) return hash
+  return `${hash.slice(0, length)}...${hash.slice(-length)}`
+}
+
 export function HistoryView({ onBack }: HistoryViewProps) {
   const { transactions } = useWallet()
   const [search, setSearch] = useState('')
-  const [filterType, setFilterType] = useState<'all' | 'send' | 'receive'>('all')
-  const [filterAsset, setFilterAsset] = useState<'all' | 'BTC'>('all')
+  const [filterDirection, setFilterDirection] = useState<'all' | 'send' | 'receive'>('all')
+  const [filterPaymentType, setFilterPaymentType] = useState<'all' | 'onchain' | 'lightning'>('all')
   const [currentPage, setCurrentPage] = useState(1)
   const itemsPerPage = 5
 
   const filteredTransactions = useMemo(() => {
     return transactions.filter((tx) => {
-      const matchesSearch = search === '' || 
-        tx.address.toLowerCase().includes(search.toLowerCase()) ||
-        tx.hash.toLowerCase().includes(search.toLowerCase())
-      const matchesType = filterType === 'all' || tx.type === filterType
-      const matchesAsset = filterAsset === 'all' || tx.asset === filterAsset
-      return matchesSearch && matchesType && matchesAsset
+      const searchLower = search.toLowerCase()
+      const matchesSearch = search === '' ||
+        (tx.address && tx.address.toLowerCase().includes(searchLower)) ||
+        (tx.txHash && tx.txHash.toLowerCase().includes(searchLower)) ||
+        (tx.paymentHash && tx.paymentHash.toLowerCase().includes(searchLower)) ||
+        (tx.memo && tx.memo.toLowerCase().includes(searchLower))
+      const matchesDirection = filterDirection === 'all' || tx.direction === filterDirection
+      const matchesPaymentType = filterPaymentType === 'all' || tx.paymentType === filterPaymentType
+      return matchesSearch && matchesDirection && matchesPaymentType
     })
-  }, [transactions, search, filterType, filterAsset])
+  }, [transactions, search, filterDirection, filterPaymentType])
 
-  const totalPages = Math.ceil(filteredTransactions.length / itemsPerPage)
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / itemsPerPage))
   const startIndex = (currentPage - 1) * itemsPerPage
   const endIndex = startIndex + itemsPerPage
   const paginatedTransactions = filteredTransactions.slice(startIndex, endIndex)
 
-  // Reset to page 1 when filters change
-  const handleFilterChange = (type: 'type' | 'asset' | 'search', value: string) => {
+  const handleFilterChange = (type: 'direction' | 'paymentType' | 'search', value: string) => {
     setCurrentPage(1)
-    if (type === 'type') setFilterType(value as typeof filterType)
-    if (type === 'asset') setFilterAsset(value as typeof filterAsset)
+    if (type === 'direction') setFilterDirection(value as typeof filterDirection)
+    if (type === 'paymentType') setFilterPaymentType(value as typeof filterPaymentType)
     if (type === 'search') setSearch(value)
   }
 
-  const formatDate = (date: Date) => {
-    return date.toLocaleDateString('en-US', { 
-      month: 'short', 
+  const formatDate = (isoString: string) => {
+    return new Date(isoString).toLocaleDateString('en-US', {
+      month: 'short',
       day: 'numeric',
       year: 'numeric',
       hour: '2-digit',
@@ -59,25 +73,14 @@ export function HistoryView({ onBack }: HistoryViewProps) {
     })
   }
 
-  const truncateAddress = (address: string, length: number = 8) => {
-    if (address.length <= length * 2) return address
-    return `${address.slice(0, length)}...${address.slice(-length)}`
+  const getTypeIcon = (direction: Transaction['direction']) => {
+    return direction === 'send' ? ArrowUpRight : ArrowDownLeft
   }
 
-  const getTypeIcon = (type: Transaction['type']) => {
-    switch (type) {
-      case 'send': return ArrowUpRight
-      case 'receive': return ArrowDownLeft
-    }
-  }
-
-  const getTypeColor = (type: Transaction['type']) => {
-    switch (type) {
-      case 'send':
-        return 'text-destructive bg-destructive/10'
-      case 'receive':
-        return 'text-primary bg-primary/10'
-    }
+  const getTypeColor = (direction: Transaction['direction']) => {
+    return direction === 'send'
+      ? 'text-destructive bg-destructive/10'
+      : 'text-primary bg-primary/10'
   }
 
   return (
@@ -98,21 +101,19 @@ export function HistoryView({ onBack }: HistoryViewProps) {
 
       {/* Search & Filters */}
       <div className="bg-card border border-border rounded-xl p-3 md:p-4 space-y-3">
-        {/* Search */}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             type="text"
-            placeholder="Search by address or hash..."
+            placeholder="Search by address, hash, or memo..."
             value={search}
             onChange={(e) => handleFilterChange('search', e.target.value)}
             className="pl-10 h-10 bg-background border-border text-foreground placeholder:text-muted-foreground/50 text-sm"
           />
         </div>
 
-        {/* Filters */}
         <div className="flex gap-2">
-          <Select value={filterType} onValueChange={(v) => handleFilterChange('type', v)}>
+          <Select value={filterDirection} onValueChange={(v) => handleFilterChange('direction', v)}>
             <SelectTrigger className="flex-1 h-9 bg-background border-border text-foreground text-sm">
               <div className="flex items-center gap-2">
                 <Filter className="w-3.5 h-3.5 text-muted-foreground" />
@@ -126,13 +127,14 @@ export function HistoryView({ onBack }: HistoryViewProps) {
             </SelectContent>
           </Select>
 
-          <Select value={filterAsset} onValueChange={(v) => handleFilterChange('asset', v)}>
+          <Select value={filterPaymentType} onValueChange={(v) => handleFilterChange('paymentType', v)}>
             <SelectTrigger className="flex-1 h-9 bg-background border-border text-foreground text-sm">
-              <SelectValue placeholder="All Assets" />
+              <SelectValue placeholder="All Channels" />
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
-              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">All Assets</SelectItem>
-              <SelectItem value="BTC" className="text-foreground focus:bg-secondary focus:text-foreground">Bitcoin (BTC)</SelectItem>
+              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">All Channels</SelectItem>
+              <SelectItem value="onchain" className="text-foreground focus:bg-secondary focus:text-foreground">On-chain</SelectItem>
+              <SelectItem value="lightning" className="text-foreground focus:bg-secondary focus:text-foreground">Lightning</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -150,35 +152,40 @@ export function HistoryView({ onBack }: HistoryViewProps) {
         ) : (
           <div className="divide-y divide-border">
             {paginatedTransactions.map((tx) => {
-              const TypeIcon = getTypeIcon(tx.type)
+              const TypeIcon = getTypeIcon(tx.direction)
+              const displayHash = tx.txHash || tx.paymentHash
               return (
                 <div
                   key={tx.id}
                   className="p-4 hover:bg-secondary transition-colors"
                 >
-                  {/* Mobile Layout */}
                   <div className="flex items-start gap-3">
                     <div className={cn(
                       "w-10 h-10 rounded-full flex items-center justify-center shrink-0",
-                      getTypeColor(tx.type)
+                      getTypeColor(tx.direction)
                     )}>
                       <TypeIcon className="w-5 h-5" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2 mb-1">
                         <div>
-                          <p className="text-sm font-medium text-foreground capitalize">
-                            {tx.type === 'send' ? 'Sent' : 'Received'}
+                          <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                            {tx.direction === 'send' ? 'Sent' : 'Received'}
+                            {tx.paymentType === 'lightning' && (
+                              <span className="inline-flex items-center gap-0.5 text-xs text-yellow-500">
+                                <Zap className="w-3 h-3" /> LN
+                              </span>
+                            )}
                           </p>
-                          <p className="text-xs text-muted-foreground">{formatDate(tx.date)}</p>
+                          <p className="text-xs text-muted-foreground">{formatDate(tx.createdAt)}</p>
                         </div>
                         <div className="text-right">
                           <p className={cn(
                             "text-sm font-semibold",
-                            tx.type === 'send' ? 'text-destructive' : 'text-primary'
+                            tx.direction === 'send' ? 'text-destructive' : 'text-primary'
                           )}>
-                            {tx.type === 'send' ? '-' : '+'}
-                            {tx.amount} {tx.asset}
+                            {tx.direction === 'send' ? '-' : '+'}
+                            {satsToBtc(tx.amountSats)} BTC
                           </p>
                           <div className="flex items-center justify-end gap-1 mt-0.5">
                             {tx.status === 'confirmed' ? (
@@ -187,7 +194,9 @@ export function HistoryView({ onBack }: HistoryViewProps) {
                               <Clock className="w-3 h-3 text-orange-500" />
                             )}
                             <span className="text-xs text-muted-foreground">
-                              {tx.status === 'confirmed' ? `${tx.confirmations} conf.` : 'Pending'}
+                              {tx.status === 'confirmed'
+                                ? tx.paymentType === 'onchain' ? `${tx.confirmations} conf.` : 'Settled'
+                                : tx.status === 'failed' ? 'Failed' : 'Pending'}
                             </span>
                           </div>
                         </div>
@@ -195,15 +204,25 @@ export function HistoryView({ onBack }: HistoryViewProps) {
 
                       {/* Transaction Details */}
                       <div className="mt-3 bg-background rounded-lg p-3 space-y-2">
+                        {tx.address && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Address</span>
+                            <span className="text-foreground font-mono">{truncateHash(tx.address)}</span>
+                          </div>
+                        )}
+                        {tx.memo && (
+                          <div className="flex justify-between text-xs">
+                            <span className="text-muted-foreground">Memo</span>
+                            <span className="text-foreground truncate max-w-[180px]">{tx.memo}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Address</span>
-                          <span className="text-foreground font-mono">{truncateAddress(tx.address)}</span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">TX Hash</span>
+                          <span className="text-muted-foreground">{tx.paymentType === 'onchain' ? 'TX Hash' : 'Payment Hash'}</span>
                           <div className="flex items-center gap-1">
-                            <span className="text-foreground font-mono">{truncateAddress(tx.hash, 6)}</span>
-                            <ExternalLink className="w-3 h-3 text-blue-500 cursor-pointer hover:text-blue-500/80" />
+                            <span className="text-foreground font-mono">{truncateHash(displayHash, 6)}</span>
+                            {tx.paymentType === 'onchain' && displayHash && (
+                              <ExternalLink className="w-3 h-3 text-blue-500 cursor-pointer hover:text-blue-500/80" />
+                            )}
                           </div>
                         </div>
                       </div>
@@ -219,51 +238,37 @@ export function HistoryView({ onBack }: HistoryViewProps) {
         {filteredTransactions.length > 0 && (
           <div className="p-3 md:p-4 border-t border-border bg-background/50">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-              {/* Results info */}
               <p className="text-xs text-muted-foreground order-2 sm:order-1">
                 Showing {startIndex + 1}-{Math.min(endIndex, filteredTransactions.length)} of {filteredTransactions.length} transactions
               </p>
 
-              {/* Pagination controls */}
               <div className="flex items-center gap-1 order-1 sm:order-2">
-                {/* First page */}
                 <button
                   onClick={() => setCurrentPage(1)}
                   disabled={currentPage === 1}
-                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border disabled:hover:text-muted-foreground"
+                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="First page"
                 >
                   <ChevronsLeft className="w-4 h-4" />
                 </button>
-
-                {/* Previous page */}
                 <button
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                   disabled={currentPage === 1}
-                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border disabled:hover:text-muted-foreground"
+                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="Previous page"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
 
-                {/* Page numbers */}
                 <div className="flex items-center gap-1 px-1">
                   {Array.from({ length: totalPages }, (_, i) => i + 1)
-                    .filter(page => {
-                      // Show first, last, current, and adjacent pages
-                      return page === 1 || 
-                             page === totalPages || 
-                             Math.abs(page - currentPage) <= 1
-                    })
+                    .filter(page => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
                     .reduce((acc: (number | 'ellipsis')[], page, idx, arr) => {
-                      // Add ellipsis where there are gaps
-                      if (idx > 0 && page - (arr[idx - 1] as number) > 1) {
-                        acc.push('ellipsis')
-                      }
+                      if (idx > 0 && page - (arr[idx - 1] as number) > 1) acc.push('ellipsis')
                       acc.push(page)
                       return acc
                     }, [])
-                    .map((item, idx) => 
+                    .map((item, idx) =>
                       item === 'ellipsis' ? (
                         <span key={`ellipsis-${idx}`} className="w-8 text-center text-muted-foreground text-sm">...</span>
                       ) : (
@@ -283,21 +288,18 @@ export function HistoryView({ onBack }: HistoryViewProps) {
                     )}
                 </div>
 
-                {/* Next page */}
                 <button
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
-                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border disabled:hover:text-muted-foreground"
+                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="Next page"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
-
-                {/* Last page */}
                 <button
                   onClick={() => setCurrentPage(totalPages)}
                   disabled={currentPage === totalPages}
-                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border disabled:hover:text-muted-foreground"
+                  className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="Last page"
                 >
                   <ChevronsRight className="w-4 h-4" />

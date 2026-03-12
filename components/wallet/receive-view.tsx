@@ -1,168 +1,86 @@
 "use client"
 
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
-import { ArrowLeft, Copy, Check, QrCode } from 'lucide-react'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { ArrowLeft, Copy, Check, Zap, Bitcoin, Loader2, RefreshCw } from 'lucide-react'
 
 type ReceiveViewProps = {
   onBack: () => void
 }
 
-export function ReceiveView({ onBack }: ReceiveViewProps) {
-  const { btcAddress } = useWallet()
-  const [copiedBTC, setCopiedBTC] = useState(false)
+type Tab = 'onchain' | 'lightning'
 
-  const copyToClipboard = async (text: string, type: 'btc') => {
+export function ReceiveView({ onBack }: ReceiveViewProps) {
+  const { btcAddress, createInvoice, generateNewAddress } = useWallet()
+  const [tab, setTab] = useState<Tab>('onchain')
+  const [copiedValue, setCopiedValue] = useState(false)
+
+  // Lightning state
+  const [lnAmount, setLnAmount] = useState('')
+  const [lnMemo, setLnMemo] = useState('')
+  const [lnInvoice, setLnInvoice] = useState<string | null>(null)
+  const [lnLoading, setLnLoading] = useState(false)
+  const [lnError, setLnError] = useState<string | null>(null)
+
+  // QR code state
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
+
+  const fetchQr = useCallback(async (value: string) => {
+    try {
+      const res = await fetch('/api/wallet/qrcode', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value }),
+      })
+      const data = await res.json()
+      if (data.ok) setQrDataUrl(data.dataUrl)
+    } catch {
+      setQrDataUrl(null)
+    }
+  }, [])
+
+  // Fetch QR for on-chain address
+  useEffect(() => {
+    if (tab === 'onchain' && btcAddress) {
+      void fetchQr(`bitcoin:${btcAddress}`)
+    }
+  }, [tab, btcAddress, fetchQr])
+
+  // Fetch QR for lightning invoice
+  useEffect(() => {
+    if (tab === 'lightning' && lnInvoice) {
+      void fetchQr(lnInvoice)
+    }
+  }, [tab, lnInvoice, fetchQr])
+
+  const copyToClipboard = async (text: string) => {
     await navigator.clipboard.writeText(text)
-    if (type === 'btc') {
-      setCopiedBTC(true)
-      setTimeout(() => setCopiedBTC(false), 2000)
+    setCopiedValue(true)
+    setTimeout(() => setCopiedValue(false), 2000)
+  }
+
+  const handleCreateInvoice = async () => {
+    const sats = Math.round(parseFloat(lnAmount) * 1e8)
+    if (!sats || sats <= 0) return
+
+    setLnLoading(true)
+    setLnError(null)
+    const result = await createInvoice(sats, lnMemo || undefined)
+    setLnLoading(false)
+
+    if (result.ok) {
+      setLnInvoice(result.paymentRequest)
+    } else {
+      setLnError(result.error)
     }
   }
 
-  // Professional QR code component with pattern generation
-  const QRCodeDisplay = ({ address }: { address: string }) => {
-    // Generate a deterministic pattern based on address
-    const generateQRPattern = (addr: string) => {
-      const size = 21 // Standard QR code module count
-      const pattern: boolean[][] = []
-      
-      // Initialize with empty pattern
-      for (let i = 0; i < size; i++) {
-        pattern[i] = []
-        for (let j = 0; j < size; j++) {
-          pattern[i][j] = false
-        }
-      }
-      
-      // Add finder patterns (corners)
-      const addFinderPattern = (startX: number, startY: number) => {
-        for (let i = 0; i < 7; i++) {
-          for (let j = 0; j < 7; j++) {
-            if (i === 0 || i === 6 || j === 0 || j === 6 || 
-                (i >= 2 && i <= 4 && j >= 2 && j <= 4)) {
-              pattern[startY + i][startX + j] = true
-            }
-          }
-        }
-      }
-      
-      addFinderPattern(0, 0)
-      addFinderPattern(size - 7, 0)
-      addFinderPattern(0, size - 7)
-      
-      // Add timing patterns
-      for (let i = 8; i < size - 8; i++) {
-        pattern[6][i] = i % 2 === 0
-        pattern[i][6] = i % 2 === 0
-      }
-      
-      // Generate data modules based on address hash
-      let hash = 0
-      for (let i = 0; i < addr.length; i++) {
-        hash = ((hash << 5) - hash) + addr.charCodeAt(i)
-        hash = hash & hash
-      }
-      
-      for (let i = 0; i < size; i++) {
-        for (let j = 0; j < size; j++) {
-          // Skip finder patterns and timing patterns
-          const inFinder = (i < 8 && j < 8) || (i < 8 && j >= size - 8) || (i >= size - 8 && j < 8)
-          const inTiming = i === 6 || j === 6
-          
-          if (!inFinder && !inTiming) {
-            const seed = (hash + i * 31 + j * 17) % 100
-            pattern[i][j] = seed > 45
-          }
-        }
-      }
-      
-      return pattern
-    }
-
-    const pattern = generateQRPattern(address)
-    const moduleSize = 8
-    const size = 21
-    const canvasSize = size * moduleSize
-    const padding = 16
-    const totalSize = canvasSize + padding * 2
-    
-    const borderClass = 'border-orange-500/40'
-    const accentClass = 'bg-orange-500'
-    const cornerClass = 'border-orange-500'
-
-    return (
-      <div className="flex flex-col items-center gap-4">
-        {/* QR Code Container */}
-        <div className="relative">
-          {/* Outer frame with gradient border */}
-          <div 
-            className={`p-1 rounded-2xl border-2 ${borderClass}`}
-          >
-            {/* White background with QR */}
-            <div className="bg-white dark:bg-slate-50 rounded-xl p-4 relative">
-              <svg 
-                width={totalSize} 
-                height={totalSize} 
-                viewBox={`0 0 ${totalSize} ${totalSize}`}
-                className="w-full max-w-[200px] h-auto"
-              >
-                {/* Background */}
-                <rect x="0" y="0" width={totalSize} height={totalSize} fill="white" rx="8" />
-                
-                {/* QR Pattern */}
-                <g transform={`translate(${padding}, ${padding})`}>
-                  {pattern.map((row, i) =>
-                    row.map((cell, j) => 
-                      cell && (
-                        <rect
-                          key={`${i}-${j}`}
-                          x={j * moduleSize}
-                          y={i * moduleSize}
-                          width={moduleSize}
-                          height={moduleSize}
-                          fill="#0A0C0F"
-                          rx={1}
-                        />
-                      )
-                    )
-                  )}
-                </g>
-              </svg>
-              
-              {/* Center logo */}
-              <div 
-                className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-xl flex items-center justify-center shadow-lg ${accentClass}`}
-              >
-                <svg className="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M14.6 10.9c.2-.9-.5-1.4-1.4-1.7l.3-1.2-.7-.2-.3 1.1c-.2 0-.4-.1-.6-.1l.3-1.1-.7-.2-.3 1.2c-.1 0-.3-.1-.4-.1l-1-.2-.2.8s.5.1.5.1c.3.1.3.3.3.4l-.3 1.3v.1c0 .2-.2.4-.5.4h-.5l-.4.9.9.2c.2 0 .3.1.5.1l-.3 1.2.7.2.3-1.2c.2.1.4.1.6.1l-.3 1.2.7.2.3-1.2c1.3.2 2.2.1 2.6-1 .3-.9 0-1.4-.7-1.7.5-.2.9-.5 1-1.1zm-1.8 2.5c-.2 1-.8.5-1.3.4l.4-1.6c.4.1.5.2.5.3.1.2.6.4.4.9zm.3-2.5c-.2.9-1.2.4-1.5.3l.3-1.4c.3.1.4.2.5.2.1.2.8.4.7.9z"/>
-                </svg>
-              </div>
-            </div>
-          </div>
-          
-          {/* Corner accents - using Tailwind classes */}
-          <div 
-            className={`absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 rounded-tl-lg ${cornerClass}`}
-          />
-          <div 
-            className={`absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 rounded-tr-lg ${cornerClass}`}
-          />
-          <div 
-            className={`absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 rounded-bl-lg ${cornerClass}`}
-          />
-          <div 
-            className={`absolute -bottom-1 -right-1 w-4 h-4 border-b-2 border-r-2 rounded-br-lg ${cornerClass}`}
-          />
-        </div>
-
-        {/* Scan instruction */}
-        <p className="text-xs text-muted-foreground text-center">
-          Scan to receive Bitcoin
-        </p>
-      </div>
-    )
+  const handleNewAddress = async () => {
+    await generateNewAddress()
   }
 
   return (
@@ -181,47 +99,182 @@ export function ReceiveView({ onBack }: ReceiveViewProps) {
         </div>
       </div>
 
-      <div className="bg-card border border-border rounded-xl p-4 md:p-6 space-y-4 md:space-y-6">
-        <div className="flex items-center justify-center gap-2 text-orange-500 text-sm font-medium">
-          <QrCode className="w-4 h-4" />
-          Bitcoin (BTC)
-        </div>
+      {/* Tab selector */}
+      <div className="grid grid-cols-2 gap-2 bg-card border border-border rounded-xl p-1">
+        <button
+          onClick={() => { setTab('onchain'); setCopiedValue(false) }}
+          className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+            tab === 'onchain' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Bitcoin className="w-4 h-4" /> On-chain
+        </button>
+        <button
+          onClick={() => { setTab('lightning'); setCopiedValue(false) }}
+          className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+            tab === 'lightning' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Zap className="w-4 h-4" /> Lightning
+        </button>
+      </div>
 
-        {/* QR Code */}
-        <QRCodeDisplay address={btcAddress} />
+      <div className="bg-card border border-border rounded-xl p-4 md:p-6 space-y-4 md:space-y-6">
+        {/* On-chain tab */}
+        {tab === 'onchain' && (
+          <>
+            {/* QR Code */}
+            <div className="flex flex-col items-center gap-4">
+              {qrDataUrl ? (
+                <div className="p-1 rounded-2xl border-2 border-orange-500/40">
+                  <div className="bg-white rounded-xl p-4">
+                    <img src={qrDataUrl} alt="Bitcoin address QR" className="w-48 h-48" />
+                  </div>
+                </div>
+              ) : (
+                <div className="w-48 h-48 bg-secondary rounded-xl flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground text-center">Scan to receive Bitcoin</p>
+            </div>
 
             {/* Address */}
             <div className="space-y-2">
-              <label className="text-xs text-muted-foreground">Your Bitcoin Address (Native SegWit)</label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs text-muted-foreground">Your Bitcoin Address</label>
+                <button onClick={handleNewAddress} className="text-xs text-primary hover:underline flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3" /> New Address
+                </button>
+              </div>
               <div className="bg-background rounded-lg p-3 md:p-4 border border-border">
                 <p className="text-xs md:text-sm font-mono text-foreground break-all leading-relaxed">
-                  {btcAddress}
+                  {btcAddress || 'Loading...'}
                 </p>
               </div>
             </div>
 
-        {/* Copy Button */}
-        <Button
-          onClick={() => copyToClipboard(btcAddress, 'btc')}
-          className="w-full h-12 bg-orange-500 text-white font-semibold hover:bg-orange-500/90"
-        >
-          {copiedBTC ? (
-            <>
-              <Check className="w-4 h-4 mr-2" />
-              Copied!
-            </>
-          ) : (
-            <>
-              <Copy className="w-4 h-4 mr-2" />
-              Copy Address
-            </>
-          )}
-        </Button>
+            {/* Copy Button */}
+            <Button
+              onClick={() => btcAddress && copyToClipboard(btcAddress)}
+              disabled={!btcAddress}
+              className="w-full h-12 bg-orange-500 text-white font-semibold hover:bg-orange-500/90"
+            >
+              {copiedValue ? (
+                <><Check className="w-4 h-4 mr-2" /> Copied!</>
+              ) : (
+                <><Copy className="w-4 h-4 mr-2" /> Copy Address</>
+              )}
+            </Button>
+          </>
+        )}
+
+        {/* Lightning tab */}
+        {tab === 'lightning' && (
+          <>
+            {!lnInvoice ? (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label className="text-sm text-muted-foreground">Amount (BTC)</Label>
+                  <Input
+                    type="number"
+                    placeholder="0.001"
+                    value={lnAmount}
+                    onChange={(e) => setLnAmount(e.target.value)}
+                    className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50"
+                  />
+                  {lnAmount && parseFloat(lnAmount) > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {Math.round(parseFloat(lnAmount) * 1e8).toLocaleString()} sats
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm text-muted-foreground">Memo (optional)</Label>
+                  <Input
+                    type="text"
+                    placeholder="Payment for..."
+                    value={lnMemo}
+                    onChange={(e) => setLnMemo(e.target.value)}
+                    className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50"
+                  />
+                </div>
+                {lnError && (
+                  <p className="text-xs text-destructive">{lnError}</p>
+                )}
+                <Button
+                  onClick={handleCreateInvoice}
+                  disabled={lnLoading || !lnAmount || parseFloat(lnAmount) <= 0}
+                  className="w-full h-12 bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                >
+                  {lnLoading ? (
+                    <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Creating Invoice...</>
+                  ) : (
+                    <><Zap className="w-4 h-4 mr-2" /> Create Invoice</>
+                  )}
+                </Button>
+              </div>
+            ) : (
+              <>
+                {/* QR Code for invoice */}
+                <div className="flex flex-col items-center gap-4">
+                  {qrDataUrl ? (
+                    <div className="p-1 rounded-2xl border-2 border-primary/40">
+                      <div className="bg-white rounded-xl p-4">
+                        <img src={qrDataUrl} alt="Lightning invoice QR" className="w-48 h-48" />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="w-48 h-48 bg-secondary rounded-xl flex items-center justify-center">
+                      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                    </div>
+                  )}
+                  <p className="text-xs text-muted-foreground text-center">Scan to pay Lightning invoice</p>
+                </div>
+
+                {/* Invoice string */}
+                <div className="space-y-2">
+                  <label className="text-xs text-muted-foreground">Lightning Invoice (BOLT-11)</label>
+                  <div className="bg-background rounded-lg p-3 md:p-4 border border-border max-h-24 overflow-y-auto">
+                    <p className="text-xs font-mono text-foreground break-all leading-relaxed">
+                      {lnInvoice}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Copy + New Invoice buttons */}
+                <div className="flex gap-2">
+                  <Button
+                    onClick={() => copyToClipboard(lnInvoice)}
+                    className="flex-1 h-12 bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                  >
+                    {copiedValue ? (
+                      <><Check className="w-4 h-4 mr-2" /> Copied!</>
+                    ) : (
+                      <><Copy className="w-4 h-4 mr-2" /> Copy Invoice</>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => { setLnInvoice(null); setLnAmount(''); setLnMemo(''); setQrDataUrl(null) }}
+                    className="h-12 border-border text-foreground hover:bg-secondary"
+                  >
+                    New
+                  </Button>
+                </div>
+              </>
+            )}
+          </>
+        )}
 
         {/* Info */}
         <div className="bg-orange-500/10 border border-orange-500/30 rounded-lg p-3 md:p-4">
           <p className="text-xs text-orange-600 dark:text-orange-400">
-            <strong>Note:</strong> Only send Bitcoin (BTC) to this address. Sending other assets may result in permanent loss.
+            {tab === 'onchain' ? (
+              <><strong>Note:</strong> Only send Bitcoin (BTC) to this address. Sending other assets may result in permanent loss.</>
+            ) : (
+              <><strong>Note:</strong> Lightning invoices expire after 1 hour. The sender must pay before it expires.</>
+            )}
           </p>
         </div>
       </div>
