@@ -30,7 +30,8 @@ function truncateHash(hash: string | null, length: number = 8): string {
 }
 
 export function HistoryView({ onBack }: HistoryViewProps) {
-  const { transactions } = useWallet()
+  const { transactions, settings, dateLocale } = useWallet()
+  const hideBalance = settings.security.hideBalance
   const [search, setSearch] = useState('')
   const [filterDirection, setFilterDirection] = useState<'all' | 'send' | 'receive'>('all')
   const [filterPaymentType, setFilterPaymentType] = useState<'all' | 'onchain' | 'lightning'>('all')
@@ -64,7 +65,7 @@ export function HistoryView({ onBack }: HistoryViewProps) {
   }
 
   const formatDate = (isoString: string) => {
-    return new Date(isoString).toLocaleDateString('en-US', {
+    return new Date(isoString).toLocaleDateString(dateLocale, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -184,8 +185,10 @@ export function HistoryView({ onBack }: HistoryViewProps) {
                             "text-sm font-semibold",
                             tx.direction === 'send' ? 'text-destructive' : 'text-primary'
                           )}>
-                            {tx.direction === 'send' ? '-' : '+'}
-                            {satsToBtc(tx.amountSats)} BTC
+                            {hideBalance
+                              ? '••••••'
+                              : `${tx.direction === 'send' ? '-' : '+'}${satsToBtc(tx.amountSats)}`
+                            } BTC
                           </p>
                           <div className="flex items-center justify-end gap-1 mt-0.5">
                             {tx.status === 'confirmed' ? (

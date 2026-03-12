@@ -49,7 +49,7 @@ function generatePriceData(basePrice: number, range: TimeRange) {
 }
 
 export function BitcoinChart() {
-  const { btcPrice } = useWallet()
+  const { btcPrice, formatFiat } = useWallet()
   const [timeRange, setTimeRange] = useState<TimeRange>('24H')
   const [mounted, setMounted] = useState(false)
 
@@ -110,7 +110,7 @@ export function BitcoinChart() {
           <div>
             <h3 className="text-sm font-medium text-muted-foreground">Bitcoin</h3>
             <p className="text-xl md:text-2xl font-bold text-foreground">
-              ${btcPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatFiat(btcPrice)}
             </p>
           </div>
         </div>
@@ -170,7 +170,7 @@ export function BitcoinChart() {
                     <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-lg">
                       <p className="text-xs text-muted-foreground">{payload[0].payload.time}</p>
                       <p className="text-sm font-semibold text-foreground">
-                        ${(payload[0].value as number).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {formatFiat(payload[0].value as number)}
                       </p>
                     </div>
                   )

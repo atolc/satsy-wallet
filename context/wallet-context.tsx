@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
 
 // ── Types ──
 
@@ -70,6 +70,8 @@ type WalletContextType = WalletState & {
   payLnInvoice: (paymentRequest: string) => Promise<SendResult>
   createInvoice: (amountSats: number, memo?: string) => Promise<InvoiceResult>
   generateNewAddress: () => Promise<string | null>
+  formatFiat: (value: number) => string
+  dateLocale: string
   updateSettings: (settings: Partial<Settings>) => void
   updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => void
   updateSecuritySettings: (security: Partial<Settings['security']>) => void
@@ -81,6 +83,49 @@ type WalletContextType = WalletState & {
 
 function satsToNumber(sats: string): number {
   return Number(sats) || 0
+}
+
+const SETTINGS_STORAGE_KEY = 'satsy-settings'
+
+const currencyLocaleMap: Record<Currency, string> = {
+  USD: 'en-US',
+  EUR: 'de-DE',
+  GBP: 'en-GB',
+  JPY: 'ja-JP',
+  MXN: 'es-MX',
+}
+
+const languageLocaleMap: Record<Language, string> = {
+  en: 'en-US',
+  es: 'es-ES',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  ja: 'ja-JP',
+}
+
+function loadSettingsFromStorage(): Settings {
+  if (typeof window === 'undefined') return defaultSettings
+  try {
+    const stored = localStorage.getItem(SETTINGS_STORAGE_KEY)
+    if (stored) {
+      const parsed = JSON.parse(stored)
+      return {
+        ...defaultSettings,
+        ...parsed,
+        notifications: { ...defaultSettings.notifications, ...parsed.notifications },
+        security: { ...defaultSettings.security, ...parsed.security },
+        privacy: { ...defaultSettings.privacy, ...parsed.privacy },
+        display: { ...defaultSettings.display, ...parsed.display },
+      }
+    }
+  } catch { /* ignore */ }
+  return defaultSettings
+}
+
+function saveSettingsToStorage(settings: Settings) {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+  } catch { /* ignore */ }
 }
 
 // ── Defaults ──
@@ -166,28 +211,63 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const fetchBtcPrice = useCallback(async () => {
+  const fetchBtcPrice = useCallback(async (currency?: Currency) => {
+    const cur = (currency || 'USD').toLowerCase()
     try {
       const res = await fetch(
-        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd',
+        `https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=${encodeURIComponent(cur)}`,
         { cache: 'no-store' },
       )
       const data = await res.json()
-      if (data?.bitcoin?.usd) {
-        setState((prev) => ({ ...prev, btcPrice: data.bitcoin.usd }))
+      if (data?.bitcoin?.[cur]) {
+        setState((prev) => ({ ...prev, btcPrice: data.bitcoin[cur] }))
       }
     } catch {
       // Price is optional; keep previous value
     }
   }, [])
 
+  const stateRef = useRef(state)
+  useEffect(() => { stateRef.current = state }, [state])
+
   const refreshWallet = useCallback(async () => {
-    await Promise.all([fetchWallet(), fetchTransactions(), fetchBtcPrice()])
+    const currency = stateRef.current.settings.currency
+    await Promise.all([fetchWallet(), fetchTransactions(), fetchBtcPrice(currency)])
   }, [fetchWallet, fetchTransactions, fetchBtcPrice])
 
   useEffect(() => {
     void refreshWallet()
   }, [refreshWallet])
+
+  // Load settings from localStorage on mount
+  useEffect(() => {
+    const stored = loadSettingsFromStorage()
+    setState((prev) => ({ ...prev, settings: stored }))
+    // Fetch price in stored currency
+    void fetchBtcPrice(stored.currency)
+  }, [fetchBtcPrice])
+
+  // Persist settings to localStorage on change
+  const settingsJson = JSON.stringify(state.settings)
+  useEffect(() => {
+    saveSettingsToStorage(state.settings)
+  }, [settingsJson]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Refetch BTC price when currency changes
+  const currentCurrency = state.settings.currency
+  useEffect(() => {
+    void fetchBtcPrice(currentCurrency)
+  }, [currentCurrency, fetchBtcPrice])
+
+  // Sync document lang attribute with language setting
+  const currentLanguage = state.settings.language
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = currentLanguage
+    }
+  }, [currentLanguage])
+
+  const dateLocale = languageLocaleMap[state.settings.language] || 'en-US'
 
   // ── Actions ──
 
@@ -330,6 +410,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }))
   }
 
+  const formatFiat = useCallback((value: number): string => {
+    const currency = stateRef.current.settings.currency
+    const locale = currencyLocaleMap[currency] || 'en-US'
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: currency === 'JPY' ? 0 : 2,
+      maximumFractionDigits: currency === 'JPY' ? 0 : 2,
+    }).format(value)
+  }, [currentCurrency]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <WalletContext.Provider
       value={{
@@ -340,6 +431,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         payLnInvoice,
         createInvoice,
         generateNewAddress,
+        formatFiat,
+        dateLocale,
         updateSettings,
         updateNotificationSettings,
         updateSecuritySettings,

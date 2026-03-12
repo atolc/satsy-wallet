@@ -34,7 +34,7 @@ function isValidBtcAddress(addr: string) {
 }
 
 export function SendView({ onBack }: SendViewProps) {
-  const { balanceSats, btcPrice, sendBitcoin, payLnInvoice } = useWallet()
+  const { balanceSats, btcPrice, sendBitcoin, payLnInvoice, formatFiat, settings } = useWallet()
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
   const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium')
@@ -54,7 +54,7 @@ export function SendView({ onBack }: SendViewProps) {
   const amountNum = parseFloat(amount) || 0
   const amountSats = Math.round(amountNum * 1e8)
   const total = amountNum + feeBtc
-  const totalUSD = total * btcPrice
+  const totalFiat = total * btcPrice
 
   const canSend = (() => {
     if (isLn) return recipient.trim().length > 10
@@ -168,7 +168,7 @@ export function SendView({ onBack }: SendViewProps) {
           </div>
           {amountNum > 0 && (
             <p className="text-xs text-muted-foreground">
-              ≈ ${(amountNum * btcPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+              ≈ {formatFiat(amountNum * btcPrice)} {settings.currency}
             </p>
           )}
         </div>
@@ -207,14 +207,14 @@ export function SendView({ onBack }: SendViewProps) {
             <span className="text-foreground">{feeBtc.toFixed(8)} BTC</span>
           </div>
           <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Fee in USD</span>
-            <span className="text-foreground">~${feeUSD.toFixed(2)}</span>
+            <span className="text-muted-foreground">Fee in {settings.currency}</span>
+            <span className="text-foreground">~{formatFiat(feeUSD)}</span>
           </div>
           <div className="pt-2 border-t border-border flex justify-between">
             <span className="text-sm font-medium text-foreground">Total</span>
             <div className="text-right">
               <p className="text-sm font-bold text-foreground">{total.toFixed(8)} BTC</p>
-              <p className="text-xs text-muted-foreground">~${totalUSD.toFixed(2)}</p>
+              <p className="text-xs text-muted-foreground">~{formatFiat(totalFiat)}</p>
             </div>
           </div>
         </div>

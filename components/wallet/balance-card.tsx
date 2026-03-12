@@ -8,22 +8,13 @@ function satsToBtc(sats: number) {
 }
 
 export function BalanceCard() {
-  const { balanceSats, pendingSats, btcPrice, isLoading } = useWallet()
+  const { balanceSats, pendingSats, btcPrice, isLoading, settings, formatFiat } = useWallet()
+  const hideBalance = settings.security.hideBalance
 
   const btcBalance = satsToBtc(balanceSats)
   const btcPending = satsToBtc(pendingSats)
   const totalUSD = btcBalance * btcPrice
   const btcUSD = btcBalance * btcPrice
-
-  const formatUSD = (value: number) => {
-    if (!btcPrice) return '—'
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value)
-  }
 
   const formatBtc = (value: number) => {
     return value.toLocaleString('en-US', {
@@ -43,14 +34,14 @@ export function BalanceCard() {
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             ) : (
               <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-foreground tracking-tight">
-                {formatUSD(totalUSD)}
+                {hideBalance ? '••••••' : (btcPrice ? formatFiat(totalUSD) : '—')}
               </h2>
             )}
           </div>
           {pendingSats > 0 && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-orange-500/10 rounded-full self-start sm:self-auto">
               <span className="text-xs font-medium text-orange-500">
-                +{formatBtc(btcPending)} BTC pending
+                +{hideBalance ? '••••••••' : formatBtc(btcPending)} BTC pending
               </span>
             </div>
           )}
@@ -80,15 +71,15 @@ export function BalanceCard() {
             </div>
           </div>
           <div className="space-y-1">
-            <p className="text-lg md:text-xl font-bold text-foreground">{formatBtc(btcBalance)} BTC</p>
-            <p className="text-xs md:text-sm text-muted-foreground">{formatUSD(btcUSD)}</p>
+            <p className="text-lg md:text-xl font-bold text-foreground">{hideBalance ? '••••••••' : `${formatBtc(btcBalance)} BTC`}</p>
+            <p className="text-xs md:text-sm text-muted-foreground">{hideBalance ? '••••••' : (btcPrice ? formatFiat(btcUSD) : '—')}</p>
           </div>
           <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              {btcPrice ? `1 BTC = ${formatUSD(btcPrice)}` : 'Price unavailable'}
+              {btcPrice ? `1 BTC = ${formatFiat(btcPrice)}` : 'Price unavailable'}
             </p>
             <p className="text-xs text-muted-foreground font-mono">
-              {balanceSats.toLocaleString()} sats
+              {hideBalance ? '••••••' : `${balanceSats.toLocaleString()} sats`}
             </p>
           </div>
         </div>

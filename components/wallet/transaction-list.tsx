@@ -15,7 +15,8 @@ function satsToBtc(sats: string) {
 }
 
 export function TransactionList({ limit, showHeader = true }: TransactionListProps) {
-  const { transactions } = useWallet()
+  const { transactions, settings, dateLocale } = useWallet()
+  const hideBalance = settings.security.hideBalance
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
     if (minutes < 60) return `${minutes}m ago`
     if (hours < 24) return `${hours}h ago`
     if (days < 7) return `${days}d ago`
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    return date.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
   }
 
   const truncateAddress = (address: string | null) => {
@@ -103,8 +104,10 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
                       "text-sm font-semibold shrink-0",
                       tx.direction === 'send' ? 'text-destructive' : 'text-primary'
                     )}>
-                      {tx.direction === 'send' ? '-' : '+'}
-                      {satsToBtc(tx.amountSats)} <span className="text-orange-500">BTC</span>
+                      {hideBalance
+                        ? '••••••'
+                        : `${tx.direction === 'send' ? '-' : '+'}${satsToBtc(tx.amountSats)}`
+                      } <span className="text-orange-500">BTC</span>
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-2 mt-0.5">
