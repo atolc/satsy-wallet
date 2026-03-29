@@ -2,48 +2,50 @@
 
 import { useRouter } from 'next/navigation'
 import { Globe, Bell, Shield, Eye, Monitor, ChevronRight, ArrowLeft } from 'lucide-react'
+import { useWallet } from '@/context/wallet-context'
 import { cn } from '@/lib/utils'
-
-const menuItems = [
-  {
-    path: '/wallet/settings/general',
-    icon: Globe,
-    label: 'General',
-    description: 'Currency, language preferences',
-    iconColor: 'text-primary',
-  },
-  {
-    path: '/wallet/settings/notifications',
-    icon: Bell,
-    label: 'Notifications',
-    description: 'Push, email, alerts',
-    iconColor: 'text-blue-500',
-  },
-  {
-    path: '/wallet/settings/security',
-    icon: Shield,
-    label: 'Security',
-    description: 'Authentication, session timeout',
-    iconColor: 'text-orange-500',
-  },
-  {
-    path: '/wallet/settings/privacy',
-    icon: Eye,
-    label: 'Privacy',
-    description: 'Data sharing, analytics',
-    iconColor: 'text-blue-600',
-  },
-  {
-    path: '/wallet/settings/display',
-    icon: Monitor,
-    label: 'Display',
-    description: 'Appearance, layout',
-    iconColor: 'text-destructive',
-  },
-]
 
 export default function SettingsPage() {
   const router = useRouter()
+  const { t } = useWallet()
+
+  const menuItems = [
+    {
+      path: '/wallet/settings/general',
+      icon: Globe,
+      label: t('settings.general'),
+      description: t('settings.generalDescription'),
+      iconColor: 'text-primary',
+    },
+    {
+      path: '/wallet/settings/notifications',
+      icon: Bell,
+      label: t('settings.notifications'),
+      description: t('settings.notificationsDescription'),
+      iconColor: 'text-blue-500',
+    },
+    {
+      path: '/wallet/settings/security',
+      icon: Shield,
+      label: t('settings.security'),
+      description: t('settings.securityDescription'),
+      iconColor: 'text-orange-500',
+    },
+    {
+      path: '/wallet/settings/privacy',
+      icon: Eye,
+      label: t('settings.privacy'),
+      description: t('settings.privacyDescription'),
+      iconColor: 'text-blue-600',
+    },
+    {
+      path: '/wallet/settings/display',
+      icon: Monitor,
+      label: t('settings.display'),
+      description: t('settings.displayDescription'),
+      iconColor: 'text-destructive',
+    },
+  ]
 
   return (
     <div className="space-y-4">
@@ -54,7 +56,7 @@ export default function SettingsPage() {
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-xl md:text-2xl font-semibold text-foreground">Settings</h2>
+        <h2 className="text-xl md:text-2xl font-semibold text-foreground">{t('settings.title')}</h2>
       </div>
 
       <div className="space-y-3">
@@ -82,7 +84,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="pt-6 text-center">
-        <p className="text-xs text-muted-foreground">Satsy Wallet v1.0.0</p>
+        <p className="text-xs text-muted-foreground">{t('settings.version')}</p>
       </div>
     </div>
   )

@@ -2,15 +2,17 @@
 
 import { useRouter } from 'next/navigation'
 import { ArrowUpRight, ArrowDownLeft } from 'lucide-react'
+import { useWallet } from '@/context/wallet-context'
 import { Button } from '@/components/ui/button'
-
-const actions = [
-  { path: '/wallet/send', label: 'Send', icon: ArrowUpRight },
-  { path: '/wallet/receive', label: 'Receive', icon: ArrowDownLeft },
-]
 
 export function QuickActions() {
   const router = useRouter()
+  const { t } = useWallet()
+
+  const actions = [
+    { path: '/wallet/send', label: t('wallet.send'), icon: ArrowUpRight },
+    { path: '/wallet/receive', label: t('wallet.receive'), icon: ArrowDownLeft },
+  ]
 
   return (
     <div className="grid grid-cols-2 gap-2 md:gap-3">

@@ -28,7 +28,7 @@ function truncateHash(hash: string | null, length: number = 8): string {
 
 export function HistoryView() {
   const router = useRouter()
-  const { transactions, settings, dateLocale } = useWallet()
+  const { transactions, settings, dateLocale, t } = useWallet()
   const hideBalance = settings.security.hideBalance
   const [search, setSearch] = useState('')
   const [filterDirection, setFilterDirection] = useState<'all' | 'send' | 'receive'>('all')
@@ -93,8 +93,8 @@ export function HistoryView() {
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
-          <h1 className="text-xl md:text-2xl font-bold text-foreground">Transaction History</h1>
-          <p className="text-sm text-muted-foreground">{transactions.length} transactions</p>
+          <h1 className="text-xl md:text-2xl font-bold text-foreground">{t('wallet.transactionHistory')}</h1>
+          <p className="text-sm text-muted-foreground">{t('wallet.transactionCount', { count: transactions.length })}</p>
         </div>
       </div>
 
@@ -104,7 +104,7 @@ export function HistoryView() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             type="text"
-            placeholder="Search by address, hash, or memo..."
+            placeholder={t('wallet.searchPlaceholder')}
             value={search}
             onChange={(e) => handleFilterChange('search', e.target.value)}
             className="pl-10 h-10 bg-background border-border text-foreground placeholder:text-muted-foreground/50 text-sm"
@@ -116,24 +116,24 @@ export function HistoryView() {
             <SelectTrigger className="flex-1 h-9 bg-background border-border text-foreground text-sm">
               <div className="flex items-center gap-2">
                 <Filter className="w-3.5 h-3.5 text-muted-foreground" />
-                <SelectValue placeholder="All Types" />
+                <SelectValue placeholder={t('wallet.allTypes')} />
               </div>
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
-              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">All Types</SelectItem>
-              <SelectItem value="send" className="text-foreground focus:bg-secondary focus:text-foreground">Sent</SelectItem>
-              <SelectItem value="receive" className="text-foreground focus:bg-secondary focus:text-foreground">Received</SelectItem>
+              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.allTypes')}</SelectItem>
+              <SelectItem value="send" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.sent')}</SelectItem>
+              <SelectItem value="receive" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.received')}</SelectItem>
             </SelectContent>
           </Select>
 
           <Select value={filterPaymentType} onValueChange={(v) => handleFilterChange('paymentType', v)}>
             <SelectTrigger className="flex-1 h-9 bg-background border-border text-foreground text-sm">
-              <SelectValue placeholder="All Channels" />
+              <SelectValue placeholder={t('wallet.allChannels')} />
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
-              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">All Channels</SelectItem>
-              <SelectItem value="onchain" className="text-foreground focus:bg-secondary focus:text-foreground">On-chain</SelectItem>
-              <SelectItem value="lightning" className="text-foreground focus:bg-secondary focus:text-foreground">Lightning</SelectItem>
+              <SelectItem value="all" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.allChannels')}</SelectItem>
+              <SelectItem value="onchain" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.onchain')}</SelectItem>
+              <SelectItem value="lightning" className="text-foreground focus:bg-secondary focus:text-foreground">{t('wallet.lightning')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -146,7 +146,7 @@ export function HistoryView() {
             <div className="w-12 h-12 rounded-full bg-secondary flex items-center justify-center mx-auto mb-3">
               <Search className="w-6 h-6 text-muted-foreground" />
             </div>
-            <p className="text-muted-foreground text-sm">No transactions found</p>
+            <p className="text-muted-foreground text-sm">{t('wallet.noTransactionsFound')}</p>
           </div>
         ) : (
           <div className="divide-y divide-border">
@@ -169,7 +169,7 @@ export function HistoryView() {
                       <div className="flex items-start justify-between gap-2 mb-1">
                         <div>
                           <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
-                            {tx.direction === 'send' ? 'Sent' : 'Received'}
+                            {tx.direction === 'send' ? t('wallet.sent') : t('wallet.received')}
                             {tx.paymentType === 'lightning' && (
                               <span className="inline-flex items-center gap-0.5 text-xs text-yellow-500">
                                 <Zap className="w-3 h-3" /> LN
@@ -196,8 +196,8 @@ export function HistoryView() {
                             )}
                             <span className="text-xs text-muted-foreground">
                               {tx.status === 'confirmed'
-                                ? tx.paymentType === 'onchain' ? `${tx.confirmations} conf.` : 'Settled'
-                                : tx.status === 'failed' ? 'Failed' : 'Pending'}
+                                ? tx.paymentType === 'onchain' ? `${tx.confirmations} conf.` : t('wallet.settled')
+                                : tx.status === 'failed' ? t('wallet.failed') : t('wallet.pending')}
                             </span>
                           </div>
                         </div>
@@ -207,18 +207,18 @@ export function HistoryView() {
                       <div className="mt-3 bg-background rounded-lg p-3 space-y-2">
                         {tx.address && (
                           <div className="flex justify-between text-xs">
-                            <span className="text-muted-foreground">Address</span>
+                            <span className="text-muted-foreground">{t('wallet.address')}</span>
                             <span className="text-foreground font-mono">{truncateHash(tx.address)}</span>
                           </div>
                         )}
                         {tx.memo && (
                           <div className="flex justify-between text-xs">
-                            <span className="text-muted-foreground">Memo</span>
+                            <span className="text-muted-foreground">{t('wallet.memo')}</span>
                             <span className="text-foreground truncate max-w-[180px]">{tx.memo}</span>
                           </div>
                         )}
                         <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">{tx.paymentType === 'onchain' ? 'TX Hash' : 'Payment Hash'}</span>
+                          <span className="text-muted-foreground">{tx.paymentType === 'onchain' ? t('wallet.txHash') : t('wallet.paymentHash')}</span>
                           <div className="flex items-center gap-1">
                             <span className="text-foreground font-mono">{truncateHash(displayHash, 6)}</span>
                             {tx.paymentType === 'onchain' && displayHash && (
@@ -240,7 +240,11 @@ export function HistoryView() {
           <div className="p-3 md:p-4 border-t border-border bg-background/50">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground order-2 sm:order-1">
-                Showing {startIndex + 1}-{Math.min(endIndex, filteredTransactions.length)} of {filteredTransactions.length} transactions
+                {t('wallet.showingTransactions', {
+                  start: startIndex + 1,
+                  end: Math.min(endIndex, filteredTransactions.length),
+                  total: filteredTransactions.length,
+                })}
               </p>
 
               <div className="flex items-center gap-1 order-1 sm:order-2">
@@ -248,7 +252,7 @@ export function HistoryView() {
                   onClick={() => setCurrentPage(1)}
                   disabled={currentPage === 1}
                   className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label="First page"
+                  aria-label={t('wallet.firstPage')}
                 >
                   <ChevronsLeft className="w-4 h-4" />
                 </button>
@@ -256,7 +260,7 @@ export function HistoryView() {
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                   disabled={currentPage === 1}
                   className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label="Previous page"
+                  aria-label={t('wallet.previousPage')}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -293,7 +297,7 @@ export function HistoryView() {
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
                   className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label="Next page"
+                  aria-label={t('wallet.nextPage')}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -301,7 +305,7 @@ export function HistoryView() {
                   onClick={() => setCurrentPage(totalPages)}
                   disabled={currentPage === totalPages}
                   className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label="Last page"
+                  aria-label={t('wallet.lastPage')}
                 >
                   <ChevronsRight className="w-4 h-4" />
                 </button>

@@ -15,7 +15,7 @@ import {
 import { ChevronDown, Sun, Moon, Settings, Network, LogOut } from 'lucide-react'
 
 export function Header() {
-  const { network, setNetwork } = useWallet()
+  const { network, setNetwork, t } = useWallet()
   const { theme, toggleTheme } = useTheme()
   const { logout } = useAuth()
   const router = useRouter()
@@ -41,7 +41,7 @@ export function Header() {
           <button
             onClick={toggleTheme}
             className="w-9 h-9 rounded-lg bg-card border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label={theme === 'dark' ? t('wallet.switchToLight') : t('wallet.switchToDark')}
           >
             {theme === 'dark' ? (
               <Sun className="w-4 h-4" />
@@ -57,7 +57,7 @@ export function Header() {
                 <Network className="w-4 h-4" />
                 <span className={`w-2 h-2 rounded-full ${network === 'mainnet' ? 'bg-primary' : 'bg-orange-500'
                   }`} />
-                <span className="hidden xs:inline">{network === 'mainnet' ? 'Mainnet' : 'Testnet'}</span>
+                <span className="hidden xs:inline">{network === 'mainnet' ? t('wallet.mainnet') : t('wallet.testnet')}</span>
                 <ChevronDown className="w-3 h-3 text-muted-foreground" />
               </button>
             </DropdownMenuTrigger>
@@ -67,14 +67,14 @@ export function Header() {
                 className="cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-primary mr-2" />
-                Mainnet
+                {t('wallet.mainnet')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setNetwork('testnet')}
                 className="cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-orange-500 mr-2" />
-                Testnet
+                {t('wallet.testnet')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -84,7 +84,7 @@ export function Header() {
             <DropdownMenuTrigger asChild>
               <button
                 className="w-9 h-9 rounded-lg bg-card border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
-                aria-label="Settings"
+                aria-label={t('wallet.settings')}
               >
                 <Settings className="w-4 h-4" />
               </button>
@@ -92,12 +92,12 @@ export function Header() {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => router.push('/wallet/settings')} className="cursor-pointer">
                 <Settings className="w-4 h-4 mr-2" />
-                Settings
+                {t('wallet.settings')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleLogout} className="cursor-pointer text-destructive focus:text-destructive">
                 <LogOut className="w-4 h-4 mr-2" />
-                Log out
+                {t('wallet.logout')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

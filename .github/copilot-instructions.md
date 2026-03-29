@@ -54,9 +54,17 @@
 - Wallet state is provided via `context/wallet-context.tsx` (React context).
 - Frontend fetches from `/api/wallet/*` endpoints with `credentials: 'include'`.
 - Display amounts in BTC at UI boundaries; pass sats internally.
-- BTC price is fetched client-side from CoinGecko for USD conversion.
+- BTC price is fetched client-side from CoinGecko for the currently selected fiat currency.
 - Receive view supports both on-chain (QR of `bitcoin:` URI) and Lightning (invoice creation).
 - Send view auto-detects Lightning invoices (lnbc/lntb/lnbcrt prefix).
+- Supported wallet currencies and languages must be centralized in `lib/wallet/preferences.ts`.
+- Wallet UI copy must use `lib/wallet/i18n.ts` translation keys instead of hardcoded strings.
+- Initial wallet settings support only `USD` and `EUR` for currency, and `en` and `es` for language.
+- When adding a new currency or language, update both `lib/wallet/preferences.ts` and `lib/wallet/i18n.ts` in the same change.
+
+## Wallet Localization
+- Keep wallet localization scoped and key-based so future languages can be added without rewriting components.
+- Prefer reading translated labels from shared option catalogs (`labelKey`) rather than duplicating labels in pages.
 
 ## Code Quality
 - Prefer reusable components over duplicated UI blocks.

@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 export default function WalletPage() {
-  const { settings } = useWallet()
+  const { settings, t } = useWallet()
   const router = useRouter()
   const compact = settings.display.compactMode
 
@@ -25,14 +25,14 @@ export default function WalletPage() {
       <BitcoinChart />
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-base md:text-lg font-semibold text-foreground">Recent Activity</h3>
+          <h3 className="text-base md:text-lg font-semibold text-foreground">{t('wallet.recentActivity')}</h3>
           <Button
             variant="ghost"
             size="sm"
             onClick={() => router.push('/wallet/history')}
             className="text-primary hover:text-primary/80 hover:bg-primary/10 -mr-2"
           >
-            View All
+            {t('wallet.viewAll')}
             <ChevronRight className="w-4 h-4 ml-1" />
           </Button>
         </div>

@@ -2,18 +2,20 @@
 
 import { usePathname, useRouter } from 'next/navigation'
 import { Home, Send, Download, Clock } from 'lucide-react'
+import { useWallet } from '@/context/wallet-context'
 import { cn } from '@/lib/utils'
-
-const navItems = [
-  { path: '/wallet', icon: Home, label: 'Dashboard' },
-  { path: '/wallet/send', icon: Send, label: 'Send' },
-  { path: '/wallet/receive', icon: Download, label: 'Receive' },
-  { path: '/wallet/history', icon: Clock, label: 'History' },
-]
 
 export function Footer() {
   const pathname = usePathname()
   const router = useRouter()
+  const { t } = useWallet()
+
+  const navItems = [
+    { path: '/wallet', icon: Home, label: t('wallet.dashboard') },
+    { path: '/wallet/send', icon: Send, label: t('wallet.send') },
+    { path: '/wallet/receive', icon: Download, label: t('wallet.receive') },
+    { path: '/wallet/history', icon: Clock, label: t('wallet.history') },
+  ]
 
   return (
     <footer className="fixed bottom-0 left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-2xl bg-background/95 backdrop-blur-md border-t border-l border-r border-border rounded-t-xl">

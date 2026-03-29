@@ -1,6 +1,17 @@
 "use client"
 
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
+import {
+  type Currency,
+  type Language,
+  SUPPORTED_CURRENCIES,
+  SUPPORTED_LANGUAGES,
+  getCurrencyLocale,
+  getLanguageLocale,
+  normalizeCurrency,
+  normalizeLanguage,
+} from '@/lib/wallet/preferences'
+import { translateWallet, type WalletTranslationKey } from '@/lib/wallet/i18n'
 
 // ── Types ──
 
@@ -18,9 +29,6 @@ export type Transaction = {
   confirmations: number
   createdAt: string
 }
-
-export type Currency = 'USD' | 'EUR' | 'GBP' | 'JPY' | 'MXN'
-export type Language = 'en' | 'es' | 'fr' | 'de' | 'ja'
 
 export type Settings = {
   currency: Currency
@@ -66,6 +74,8 @@ type SendResult = { ok: true; txHash?: string; paymentHash?: string } | { ok: fa
 type InvoiceResult = { ok: true; paymentRequest: string; paymentHash: string } | { ok: false; error: string }
 
 type WalletContextType = WalletState & {
+  currencyOptions: typeof SUPPORTED_CURRENCIES
+  languageOptions: typeof SUPPORTED_LANGUAGES
   setNetwork: (network: 'mainnet' | 'testnet') => void
   refreshWallet: () => Promise<void>
   sendBitcoin: (address: string, amountSats: number, feePriority: string, memo?: string) => Promise<SendResult>
@@ -73,6 +83,7 @@ type WalletContextType = WalletState & {
   createInvoice: (amountSats: number, memo?: string) => Promise<InvoiceResult>
   generateNewAddress: () => Promise<string | null>
   formatFiat: (value: number) => string
+  t: (key: WalletTranslationKey, params?: Record<string, string | number>) => string
   dateLocale: string
   updateSettings: (settings: Partial<Settings>) => void
   updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => void
@@ -89,22 +100,6 @@ function satsToNumber(sats: string): number {
 
 const SETTINGS_STORAGE_KEY = 'satsy-settings'
 
-const currencyLocaleMap: Record<Currency, string> = {
-  USD: 'en-US',
-  EUR: 'de-DE',
-  GBP: 'en-GB',
-  JPY: 'ja-JP',
-  MXN: 'es-MX',
-}
-
-const languageLocaleMap: Record<Language, string> = {
-  en: 'en-US',
-  es: 'es-ES',
-  fr: 'fr-FR',
-  de: 'de-DE',
-  ja: 'ja-JP',
-}
-
 function loadSettingsFromStorage(): Settings {
   if (typeof window === 'undefined') return defaultSettings
   try {
@@ -114,6 +109,8 @@ function loadSettingsFromStorage(): Settings {
       return {
         ...defaultSettings,
         ...parsed,
+        currency: normalizeCurrency(parsed.currency),
+        language: normalizeLanguage(parsed.language),
         notifications: { ...defaultSettings.notifications, ...parsed.notifications },
         security: { ...defaultSettings.security, ...parsed.security },
         privacy: { ...defaultSettings.privacy, ...parsed.privacy },
@@ -273,7 +270,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, [currentLanguage])
 
-  const dateLocale = languageLocaleMap[state.settings.language] || 'en-US'
+  const dateLocale = getLanguageLocale(state.settings.language)
+  const t = useCallback(
+    (key: WalletTranslationKey, params?: Record<string, string | number>) => {
+      return translateWallet(stateRef.current.settings.language, key, params)
+    },
+    [],
+  )
 
   // ── Actions ──
 
@@ -373,7 +376,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }
 
   const updateSettings = (newSettings: Partial<Settings>) => {
-    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...newSettings } }))
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        ...newSettings,
+        currency: normalizeCurrency(newSettings.currency ?? prev.settings.currency),
+        language: normalizeLanguage(newSettings.language ?? prev.settings.language),
+      },
+    }))
   }
 
   const updateNotificationSettings = (notifications: Partial<Settings['notifications']>) => {
@@ -418,12 +429,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const formatFiat = useCallback((value: number): string => {
     const currency = stateRef.current.settings.currency
-    const locale = currencyLocaleMap[currency] || 'en-US'
+    const locale = getCurrencyLocale(currency)
     return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
-      minimumFractionDigits: currency === 'JPY' ? 0 : 2,
-      maximumFractionDigits: currency === 'JPY' ? 0 : 2,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(value)
   }, [currentCurrency]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -431,6 +442,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     <WalletContext.Provider
       value={{
         ...state,
+        currencyOptions: SUPPORTED_CURRENCIES,
+        languageOptions: SUPPORTED_LANGUAGES,
         setNetwork,
         refreshWallet,
         sendBitcoin,
@@ -438,6 +451,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         createInvoice,
         generateNewAddress,
         formatFiat,
+        t,
         dateLocale,
         updateSettings,
         updateNotificationSettings,

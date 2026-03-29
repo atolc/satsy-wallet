@@ -15,7 +15,7 @@ function satsToBtc(sats: string) {
 }
 
 export function TransactionList({ limit, showHeader = true }: TransactionListProps) {
-  const { transactions, settings, dateLocale } = useWallet()
+  const { transactions, settings, dateLocale, t } = useWallet()
   const hideBalance = settings.security.hideBalance
   const [mounted, setMounted] = useState(false)
 
@@ -35,9 +35,9 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
     const hours = Math.floor(diff / (1000 * 60 * 60))
     const days = Math.floor(diff / (1000 * 60 * 60 * 24))
 
-    if (minutes < 60) return `${minutes}m ago`
-    if (hours < 24) return `${hours}h ago`
-    if (days < 7) return `${days}d ago`
+    if (minutes < 60) return t('wallet.minutesAgo', { count: minutes })
+    if (hours < 24) return t('wallet.hoursAgo', { count: hours })
+    if (days < 7) return t('wallet.daysAgo', { count: days })
     return date.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
   }
 
@@ -64,7 +64,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
         <div className="w-12 h-12 rounded-full bg-secondary flex items-center justify-center mx-auto mb-3">
           <Clock className="w-6 h-6 text-muted-foreground" />
         </div>
-        <p className="text-muted-foreground text-sm">No transactions yet</p>
+        <p className="text-muted-foreground text-sm">{t('wallet.noTransactions')}</p>
       </div>
     )
   }
@@ -73,7 +73,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
     <div className="bg-card border border-border rounded-xl overflow-hidden">
       {showHeader && (
         <div className="px-4 py-3 border-b border-border">
-          <h3 className="text-sm font-medium text-foreground">Recent Activity</h3>
+          <h3 className="text-sm font-medium text-foreground">{t('wallet.recentActivity')}</h3>
         </div>
       )}
       <div className="divide-y divide-border">
@@ -97,7 +97,7 @@ export function TransactionList({ limit, showHeader = true }: TransactionListPro
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-medium text-foreground capitalize truncate">
-                      {tx.direction === 'send' ? 'Sent' : 'Received'}
+                      {tx.direction === 'send' ? t('wallet.sent') : t('wallet.received')}
                       {tx.paymentType === 'lightning' ? ' (LN)' : ''}
                     </p>
                     <p className={cn(

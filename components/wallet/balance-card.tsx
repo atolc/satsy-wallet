@@ -8,7 +8,7 @@ function satsToBtc(sats: number) {
 }
 
 export function BalanceCard() {
-  const { balanceSats, pendingSats, btcPrice, isLoading, settings, formatFiat } = useWallet()
+  const { balanceSats, pendingSats, btcPrice, isLoading, settings, formatFiat, t } = useWallet()
   const hideBalance = settings.security.hideBalance
 
   const btcBalance = satsToBtc(balanceSats)
@@ -29,7 +29,7 @@ export function BalanceCard() {
       <div className="bg-card border border-border rounded-xl p-4 md:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <p className="text-xs md:text-sm text-muted-foreground mb-1">Total Balance</p>
+            <p className="text-xs md:text-sm text-muted-foreground mb-1">{t('wallet.totalBalance')}</p>
             {isLoading ? (
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             ) : (
@@ -41,7 +41,7 @@ export function BalanceCard() {
           {pendingSats > 0 && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-orange-500/10 rounded-full self-start sm:self-auto">
               <span className="text-xs font-medium text-orange-500">
-                +{hideBalance ? '••••••••' : formatBtc(btcPending)} BTC pending
+                {hideBalance ? t('wallet.pendingBtc', { amount: '••••••••' }) : t('wallet.pendingBtc', { amount: formatBtc(btcPending) })}
               </span>
             </div>
           )}
@@ -61,7 +61,7 @@ export function BalanceCard() {
                 </svg>
               </div>
               <div>
-                <p className="text-sm md:text-base font-semibold text-foreground">Bitcoin</p>
+                <p className="text-sm md:text-base font-semibold text-foreground">{t('wallet.bitcoin')}</p>
                 <p className="text-xs text-muted-foreground">BTC</p>
               </div>
             </div>
@@ -76,7 +76,7 @@ export function BalanceCard() {
           </div>
           <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              {btcPrice ? `1 BTC = ${formatFiat(btcPrice)}` : 'Price unavailable'}
+              {btcPrice ? t('wallet.oneBtcEquals', { price: formatFiat(btcPrice) }) : t('wallet.priceUnavailable')}
             </p>
             <p className="text-xs text-muted-foreground font-mono">
               {hideBalance ? '••••••' : `${balanceSats.toLocaleString()} sats`}
