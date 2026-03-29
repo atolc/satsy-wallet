@@ -1,4 +1,4 @@
-import { getLightningClient } from './client'
+import { getLightningClient, isLightningConfigured, LightningClientConfigError } from './client'
 import {
   createInvoice as lnCreateInvoice,
   pay as lnPay,
@@ -7,6 +7,16 @@ import {
   getWalletInfo as lnGetWalletInfo,
   getChannelBalance as lnGetChannelBalance,
 } from 'ln-service'
+
+const LIGHTNING_CAPABILITY_TTL_MS = 30_000
+
+type LightningCapability = {
+  enabled: boolean
+  reason: string | null
+  checkedAt: string
+}
+
+let cachedCapability: { value: LightningCapability; expiresAt: number } | null = null
 
 // ── Create BOLT-11 invoice ──
 
@@ -110,4 +120,49 @@ export async function getLnChannelBalance() {
     balanceSats: balance.channel_balance,
     pendingSats: balance.pending_balance,
   }
+}
+
+export async function getLightningCapability(forceRefresh: boolean = false): Promise<LightningCapability> {
+  const now = Date.now()
+  if (!forceRefresh && cachedCapability && cachedCapability.expiresAt > now) {
+    return cachedCapability.value
+  }
+
+  let value: LightningCapability
+
+  if (!isLightningConfigured()) {
+    value = {
+      enabled: false,
+      reason: 'Lightning credentials are incomplete.',
+      checkedAt: new Date(now).toISOString(),
+    }
+  } else {
+    try {
+      await getLnNodeInfo()
+      value = {
+        enabled: true,
+        reason: null,
+        checkedAt: new Date(now).toISOString(),
+      }
+    } catch (error) {
+      const reason = error instanceof LightningClientConfigError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : 'Lightning is unavailable.'
+
+      value = {
+        enabled: false,
+        reason,
+        checkedAt: new Date(now).toISOString(),
+      }
+    }
+  }
+
+  cachedCapability = {
+    value,
+    expiresAt: now + LIGHTNING_CAPABILITY_TTL_MS,
+  }
+
+  return value
 }

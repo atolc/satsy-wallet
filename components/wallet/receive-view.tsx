@@ -12,7 +12,7 @@ type Tab = 'onchain' | 'lightning'
 
 export function ReceiveView() {
   const router = useRouter()
-  const { btcAddress, createInvoice } = useWallet()
+  const { btcAddress, createInvoice, lightningEnabled, lightningReason } = useWallet()
   const [tab, setTab] = useState<Tab>('onchain')
   const [copiedValue, setCopiedValue] = useState(false)
 
@@ -42,6 +42,12 @@ export function ReceiveView() {
   }, [])
 
   // Fetch QR for on-chain address
+  useEffect(() => {
+    if (!lightningEnabled && tab === 'lightning') {
+      setTab('onchain')
+    }
+  }, [lightningEnabled, tab])
+
   useEffect(() => {
     if (tab === 'onchain' && btcAddress) {
       void fetchQr(`bitcoin:${btcAddress}`)
@@ -104,9 +110,20 @@ export function ReceiveView() {
           <Bitcoin className="w-4 h-4" /> On-chain
         </button>
         <button
-          onClick={() => { setTab('lightning'); setCopiedValue(false) }}
+          onClick={() => {
+            if (!lightningEnabled) {
+              return
+            }
+            setTab('lightning')
+            setCopiedValue(false)
+          }}
+          disabled={!lightningEnabled}
           className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-            tab === 'lightning' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+            tab === 'lightning'
+              ? 'bg-primary text-primary-foreground'
+              : lightningEnabled
+                ? 'text-muted-foreground hover:text-foreground'
+                : 'text-muted-foreground/50 cursor-not-allowed'
           }`}
         >
           <Zap className="w-4 h-4" /> Lightning
@@ -161,7 +178,7 @@ export function ReceiveView() {
         )}
 
         {/* Lightning tab */}
-        {tab === 'lightning' && (
+        {tab === 'lightning' && lightningEnabled && (
           <>
             {!lnInvoice ? (
               <div className="space-y-4">
@@ -268,6 +285,14 @@ export function ReceiveView() {
             )}
           </p>
         </div>
+
+        {!lightningEnabled && (
+          <div className="bg-secondary border border-border rounded-lg p-3 md:p-4">
+            <p className="text-xs text-muted-foreground">
+              <strong>Lightning unavailable:</strong> {lightningReason || 'The Lightning node is not ready.'}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   )

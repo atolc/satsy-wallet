@@ -15,8 +15,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  sessions Session[]
-  wallet   Wallet?
+  sessions      Session[]
+  walletAddresses WalletAddress[]
+  transactions  Transaction[]
+  invoices      LnInvoice[]
 }
 
 model Session {
@@ -34,40 +36,28 @@ model Session {
   @@index([expiresAt])
 }
 
-model Wallet {
-  id        String   @id @default(cuid())
-  userId    String   @unique
-  label     String   @default("Default Wallet")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  addresses    WalletAddress[]
-  transactions Transaction[]
-  invoices     LnInvoice[]
-}
-
 model WalletAddress {
   id        String   @id @default(cuid())
-  walletId  String
+  userId    String
   address   String   @unique
   label     String?
   createdAt DateTime @default(now())
 
-  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([walletId])
+  @@index([userId])
 }
 
 model Transaction {
   id            String   @id @default(cuid())
-  walletId      String
+  userId        String
   paymentType   String   // "onchain" | "lightning"
   direction     String   // "send" | "receive"
   amountSats    BigInt
   feeSats       BigInt   @default(0)
   status        String   @default("pending") // "pending" | "confirmed" | "failed"
   txHash        String?  // on-chain tx hash
+  vout          Int?
   paymentHash   String?  // lightning payment hash
   address       String?  // destination/source address
   memo          String?
@@ -75,9 +65,9 @@ model Transaction {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([walletId])
+  @@index([userId])
   @@index([status])
   @@index([paymentType])
   @@index([txHash])
@@ -86,7 +76,7 @@ model Transaction {
 
 model LnInvoice {
   id             String    @id @default(cuid())
-  walletId       String
+  userId         String
   paymentHash    String    @unique
   paymentRequest String
   amountSats     BigInt
@@ -97,8 +87,8 @@ model LnInvoice {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([walletId])
+  @@index([userId])
   @@index([status])
 }

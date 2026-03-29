@@ -1,3 +1,4 @@
+import { getServerEnv } from '@/lib/server/config/env'
 import { callBitcoinRpc } from './client'
 
 // ── Types for Bitcoin Core RPC responses ──
@@ -54,6 +55,20 @@ type BlockchainInfo = {
   initialblockdownload: boolean
 }
 
+type WalletDirResult = {
+  wallets: Array<{ name: string }>
+}
+
+type LoadWalletResult = {
+  name: string
+  warning?: string
+}
+
+type CreateWalletResult = {
+  name: string
+  warning?: string
+}
+
 // ── Unit conversion ──
 
 export function btcToSats(btc: number): bigint {
@@ -76,6 +91,48 @@ export async function validateAddress(address: string): Promise<AddressInfo> {
 
 export async function getBlockchainInfo(): Promise<BlockchainInfo> {
   return callBitcoinRpc<BlockchainInfo>('getblockchaininfo')
+}
+
+export async function listWallets(): Promise<string[]> {
+  return callBitcoinRpc<string[]>('listwallets', [], { wallet: null })
+}
+
+export async function listWalletDir(): Promise<WalletDirResult> {
+  return callBitcoinRpc<WalletDirResult>('listwalletdir', [], { wallet: null })
+}
+
+export async function loadWallet(walletName: string): Promise<LoadWalletResult> {
+  return callBitcoinRpc<LoadWalletResult>('loadwallet', [walletName], { wallet: null })
+}
+
+export async function createWallet(walletName: string): Promise<CreateWalletResult> {
+  return callBitcoinRpc<CreateWalletResult>('createwallet', [walletName], { wallet: null })
+}
+
+export async function ensureRpcWalletLoaded(walletName: string = getServerEnv().BITCOIN_RPC_WALLET) {
+  const loadedWallets = await listWallets()
+  if (loadedWallets.includes(walletName)) {
+    return { name: walletName, state: 'loaded' as const }
+  }
+
+  const walletDir = await listWalletDir()
+  const walletExists = walletDir.wallets.some((wallet) => wallet.name === walletName)
+
+  if (walletExists) {
+    try {
+      await loadWallet(walletName)
+      return { name: walletName, state: 'loaded' as const }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.toLowerCase().includes('already loaded')) {
+        return { name: walletName, state: 'loaded' as const }
+      }
+      throw error
+    }
+  }
+
+  await createWallet(walletName)
+  return { name: walletName, state: 'created' as const }
 }
 
 export async function estimateFee(confTarget: number = 6): Promise<FeeEstimate> {

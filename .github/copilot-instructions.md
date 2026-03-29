@@ -9,7 +9,7 @@
 ## Data Layer
 - Use Prisma as the only ORM and keep schema updates in `prisma/schema.prisma`.
 - Use the shared Prisma client from `lib/server/db/prisma.ts`.
-- Models: `User`, `Session`, `Wallet` (one-per-user via `@unique userId`), `WalletAddress`, `Transaction`, `LnInvoice`.
+- Models: `User`, `Session`, `WalletAddress`, `Transaction`, `LnInvoice`.
 - Use `BigInt` for sats amounts in the database; serialize as strings in API responses.
 
 ## Configuration
@@ -24,8 +24,11 @@
 - Custodial model: Bitcoin Core holds private keys, LND handles Lightning.
 - **Sats-first**: all internal amounts use satoshis as the canonical unit.
 - Ledger-based balance: calculated from the `Transaction` table, not from node queries.
-- Wallets are created lazily on first access via `getOrCreateWallet(userId)`.
-- On-chain addresses are labelled `user_{userId}` in Bitcoin Core for transaction tracking.
+- There is a single shared Bitcoin Core wallet selected by `BITCOIN_RPC_WALLET`.
+- Ensure the node wallet exists and is loaded during service startup before wallet operations.
+- No application-level `Wallet` record should be used for user isolation or ownership.
+- User isolation is address-based: `WalletAddress`, `Transaction`, and `LnInvoice` ownership is tracked by `userId`.
+- On-chain addresses are labelled `user_{userId}` in Bitcoin Core for transaction tracking and receive sync.
 
 ## Service Layer
 - `lib/server/services/bitcoin/service.ts` — typed wrappers around Bitcoin Core JSON-RPC.

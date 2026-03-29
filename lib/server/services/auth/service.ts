@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { prisma } from '@/lib/server/db/prisma'
 import { getServerEnv } from '@/lib/server/config/env'
 import { hashPassword, verifyPassword } from '@/lib/server/services/security/password'
-import { createWallet } from '@/lib/server/services/wallet/service'
 
 const SESSION_COOKIE_NAME = 'satsy_session'
 const SESSION_ROTATION_WINDOW_DAYS = 3
@@ -190,13 +189,6 @@ export async function registerUser(input: unknown) {
       email: true,
     },
   })
-
-  // Auto-provision Bitcoin wallet + address; non-fatal if node is temporarily unreachable
-  try {
-    await createWallet(user.id)
-  } catch {
-    // getOrCreateWallet() will retry on first wallet access
-  }
 
   return toAuthUser(user)
 }

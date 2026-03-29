@@ -1,6 +1,9 @@
 import { getServerEnv } from '@/lib/server/config/env'
 
 type BitcoinCommandParams = string | number | boolean | object | null
+type BitcoinRpcOptions = {
+  wallet?: string | null
+}
 
 type BitcoinRpcResponse<T> = {
   result: T
@@ -8,13 +11,28 @@ type BitcoinRpcResponse<T> = {
   id: string
 }
 
-export async function callBitcoinRpc<T = unknown>(method: string, params: BitcoinCommandParams[] = []): Promise<T> {
+function getBitcoinRpcEndpoint(wallet?: string | null) {
   const env = getServerEnv()
-  const walletSegment = env.BITCOIN_RPC_WALLET ? `/wallet/${env.BITCOIN_RPC_WALLET}` : ''
   const baseUrl = env.BITCOIN_RPC_URL
     ? env.BITCOIN_RPC_URL.replace(/\/$/, '')
     : `http://${env.BITCOIN_RPC_HOST}:${env.BITCOIN_RPC_PORT}`
-  const endpoint = `${baseUrl}${walletSegment}`
+
+  if (wallet === null) {
+    return baseUrl
+  }
+
+  const walletName = wallet ?? env.BITCOIN_RPC_WALLET
+  const walletSegment = walletName ? `/wallet/${walletName}` : ''
+  return `${baseUrl}${walletSegment}`
+}
+
+export async function callBitcoinRpc<T = unknown>(
+  method: string,
+  params: BitcoinCommandParams[] = [],
+  options: BitcoinRpcOptions = {},
+): Promise<T> {
+  const env = getServerEnv()
+  const endpoint = getBitcoinRpcEndpoint(options.wallet)
 
   const response = await fetch(endpoint, {
     method: 'POST',

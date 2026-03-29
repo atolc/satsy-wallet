@@ -54,6 +54,8 @@ type WalletState = {
   network: 'mainnet' | 'testnet'
   balanceSats: number
   pendingSats: number
+  lightningEnabled: boolean
+  lightningReason: string | null
   btcPrice: number
   btcAddress: string
   transactions: Transaction[]
@@ -167,6 +169,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     network: 'mainnet',
     balanceSats: 0,
     pendingSats: 0,
+    lightningEnabled: false,
+    lightningReason: null,
     btcPrice: 0,
     btcAddress: '',
     transactions: [],
@@ -185,6 +189,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           error: null,
           balanceSats: satsToNumber(data.wallet.balanceSats),
           pendingSats: satsToNumber(data.wallet.pendingSats),
+          lightningEnabled: Boolean(data.wallet.capabilities?.lightningEnabled),
+          lightningReason: data.wallet.capabilities?.lightningReason ?? null,
           btcAddress: data.wallet.address || prev.btcAddress,
         }))
       } else {

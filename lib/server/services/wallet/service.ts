@@ -3,7 +3,8 @@ import { prisma } from '@/lib/server/db/prisma'
 import * as bitcoin from '@/lib/server/services/bitcoin/service'
 import * as lightning from '@/lib/server/services/lightning/service'
 
-// ── Error class ──
+const MAX_ONCHAIN_SYNC_ITEMS = 500
+let nodeWalletReadyPromise: Promise<void> | null = null
 
 export class WalletServiceError extends Error {
   status: number
@@ -17,80 +18,75 @@ export class WalletServiceError extends Error {
   }
 }
 
-// ── Helpers ──
-
 function userLabel(userId: string) {
   return `user_${userId}`
 }
 
 function toWalletResponse(
-  wallet: { id: string },
   balance: { balanceSats: bigint; pendingSats: bigint },
   address: string,
+  capabilities: { lightningEnabled: boolean; lightningReason: string | null },
 ) {
   return {
-    id: wallet.id,
     balanceSats: balance.balanceSats.toString(),
     pendingSats: balance.pendingSats.toString(),
     address,
+    capabilities,
   }
 }
 
-// ── Wallet CRUD ──
+async function getLightningCapabilities() {
+  const capability = await lightning.getLightningCapability()
 
-export async function createWallet(userId: string) {
-  const existing = await prisma.wallet.findUnique({ where: { userId } })
-  if (existing) {
-    throw new WalletServiceError('Wallet already exists.', 409, 'WALLET_EXISTS')
+  return {
+    lightningEnabled: capability.enabled,
+    lightningReason: capability.reason,
   }
-
-  const address = await bitcoin.getNewAddress(userLabel(userId))
-
-  return prisma.wallet.create({
-    data: {
-      userId,
-      addresses: { create: { address, label: 'Default' } },
-    },
-    include: { addresses: true },
-  })
 }
 
-export async function getWallet(userId: string) {
-  const wallet = await prisma.wallet.findUnique({
-    where: { userId },
-    include: {
-      addresses: { orderBy: { createdAt: 'desc' }, take: 1 },
-    },
-  })
-
-  if (!wallet) {
+async function ensureLightningEnabled() {
+  const capability = await lightning.getLightningCapability()
+  if (!capability.enabled) {
     throw new WalletServiceError(
-      'Wallet not found. Please create a wallet first.',
-      404,
-      'WALLET_NOT_FOUND',
+      capability.reason ?? 'Lightning is currently unavailable.',
+      503,
+      'LIGHTNING_UNAVAILABLE',
     )
   }
-
-  return wallet
 }
 
-export async function getOrCreateWallet(userId: string) {
-  const existing = await prisma.wallet.findUnique({
-    where: { userId },
-    include: { addresses: { orderBy: { createdAt: 'desc' }, take: 1 } },
+async function ensureNodeWalletReadyInternal(): Promise<void> {
+  await bitcoin.ensureRpcWalletLoaded()
+}
+
+export async function ensureNodeWalletReady() {
+  if (!nodeWalletReadyPromise) {
+    nodeWalletReadyPromise = ensureNodeWalletReadyInternal().catch((error) => {
+      nodeWalletReadyPromise = null
+      throw error
+    })
+  }
+
+  return nodeWalletReadyPromise
+}
+
+async function getUserAddresses(userId: string) {
+  await ensureNodeWalletReady()
+  const addresses = await prisma.walletAddress.findMany({
+    where: {
+      userId,
+    },
+    orderBy: { createdAt: 'desc' },
   })
 
-  if (existing) return existing
-  return createWallet(userId)
+  return addresses
 }
 
-// ── Balance (ledger-based) ──
-
 export async function getBalance(userId: string) {
-  const wallet = await getOrCreateWallet(userId)
+  await ensureNodeWalletReady()
 
   const transactions = await prisma.transaction.findMany({
-    where: { walletId: wallet.id },
+    where: { userId },
     select: { direction: true, amountSats: true, feeSats: true, status: true },
   })
 
@@ -106,6 +102,7 @@ export async function getBalance(userId: string) {
     ) {
       balanceSats -= tx.amountSats + tx.feeSats
     }
+
     if (tx.direction === 'receive' && tx.status === 'pending') {
       pendingSats += tx.amountSats
     }
@@ -117,42 +114,46 @@ export async function getBalance(userId: string) {
   }
 }
 
-// ── Wallet info (balance + address) ──
-
 export async function getWalletInfo(userId: string) {
-  const wallet = await getOrCreateWallet(userId)
+  const addresses = await getUserAddresses(userId)
+  const capabilities = await getLightningCapabilities()
 
-  // Best-effort sync before returning balance
   await syncOnChainTransactions(userId).catch(() => {})
-  await syncLightningInvoices(userId).catch(() => {})
+  if (capabilities.lightningEnabled) {
+    await syncLightningInvoices(userId).catch(() => {})
+  }
 
   const balance = await getBalance(userId)
-  const address = wallet.addresses[0]?.address ?? (await generateNewAddress(userId))
+  const address = addresses[0]?.address ?? (await generateNewAddress(userId))
 
-  return toWalletResponse(wallet, balance, address)
+  return toWalletResponse(balance, address, capabilities)
 }
 
-// ── Address management ──
-
 export async function getReceiveAddress(userId: string): Promise<string> {
-  const wallet = await getOrCreateWallet(userId)
-  const latest = wallet.addresses[0]
-  if (latest) return latest.address
+  const addresses = await getUserAddresses(userId)
+  const latest = addresses[0]
+  if (latest) {
+    return latest.address
+  }
+
   return generateNewAddress(userId)
 }
 
 export async function generateNewAddress(userId: string): Promise<string> {
-  const wallet = await getOrCreateWallet(userId)
-  const address = await bitcoin.getNewAddress(userLabel(userId))
+  await ensureNodeWalletReady()
+  const label = userLabel(userId)
+  const address = await bitcoin.getNewAddress(label)
 
   await prisma.walletAddress.create({
-    data: { walletId: wallet.id, address },
+    data: {
+      userId,
+      address,
+      label,
+    },
   })
 
   return address
 }
-
-// ── Send on-chain ──
 
 const sendSchema = z.object({
   address: z.string().min(1, 'Address is required.'),
@@ -172,16 +173,13 @@ export async function sendOnChain(userId: string, input: unknown) {
   }
 
   const { address, amountSats, feePriority, memo } = parsed.data
-
   const addrInfo = await bitcoin.validateAddress(address)
   if (!addrInfo.isvalid) {
     throw new WalletServiceError('Invalid Bitcoin address.', 400, 'INVALID_ADDRESS')
   }
 
-  // Get wallet and ALL user-owned addresses for UTXO isolation
-  const wallet = await getOrCreateWallet(userId)
   const walletAddresses = await prisma.walletAddress.findMany({
-    where: { walletId: wallet.id },
+    where: { userId },
     select: { address: true },
     orderBy: { createdAt: 'desc' },
   })
@@ -190,60 +188,54 @@ export async function sendOnChain(userId: string, input: unknown) {
     throw new WalletServiceError('No receiving address configured.', 500, 'NO_ADDRESS')
   }
 
-  const userAddresses = walletAddresses.map((a: { address: string }) => a.address)
+  const userAddresses = walletAddresses.map((item) => item.address)
   const changeAddress = userAddresses[0]
-
-  // Map priority to conf_target
   const confTargetMap = { low: 12, medium: 6, high: 2 } as const
   const confTarget = confTargetMap[feePriority]
 
-  // Get fee rate for coin-selection estimate (BTC/kvB → sat/vB: × 1e5)
   const feeEstimate = await bitcoin.estimateFee(confTarget)
   const feeRateSatPerVb = feeEstimate.feerate
     ? Math.max(1, Math.ceil(feeEstimate.feerate * 1e5))
-    : 2 // fallback 2 sat/vB
+    : 2
 
-  // Fetch only UTXOs for this user's addresses — UTXO isolation gate
   const utxos = await bitcoin.listUnspent(0, 9999999, userAddresses)
-  const spendable = utxos.filter((u) => u.spendable && u.safe)
+  const spendable = utxos.filter((utxo) => utxo.spendable && utxo.safe)
 
   if (spendable.length === 0) {
     throw new WalletServiceError('No spendable funds.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  // Greedy coin selection, largest first, with P2WPKH vbyte budget + 10% buffer
-  // overhead: 10 vB | input: 68 vB (P2WPKH) | output: 31 vB
-  const OVERHEAD_VB = 10
-  const INPUT_VB = 68
-  const OUTPUT_VB = 31
+  const overheadVb = 10
+  const inputVb = 68
+  const outputVb = 31
 
-  const sorted = [...spendable].sort((a, b) => b.amount - a.amount)
+  const sorted = [...spendable].sort((left, right) => right.amount - left.amount)
   const selected: typeof sorted = []
   let selectedSats = 0n
 
   for (const utxo of sorted) {
     selected.push(utxo)
     selectedSats += bitcoin.btcToSats(utxo.amount)
-    const estimatedVb = OVERHEAD_VB + INPUT_VB * selected.length + OUTPUT_VB * 2
+    const estimatedVb = overheadVb + inputVb * selected.length + outputVb * 2
     const estimatedFee = BigInt(Math.ceil(estimatedVb * feeRateSatPerVb * 1.1))
-    if (selectedSats >= BigInt(amountSats) + estimatedFee) break
+    if (selectedSats >= BigInt(amountSats) + estimatedFee) {
+      break
+    }
   }
 
-  const finalVb = OVERHEAD_VB + INPUT_VB * selected.length + OUTPUT_VB * 2
+  const finalVb = overheadVb + inputVb * selected.length + outputVb * 2
   const finalFeeEstimate = BigInt(Math.ceil(finalVb * feeRateSatPerVb * 1.1))
 
   if (selectedSats < BigInt(amountSats) + finalFeeEstimate) {
     throw new WalletServiceError('Insufficient balance.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  // Build raw transaction with only the selected user UTXOs
   const amountBtc = bitcoin.satsToBtc(BigInt(amountSats))
   const rawHex = await bitcoin.createRawTransaction(
-    selected.map((u) => ({ txid: u.txid, vout: u.vout })),
+    selected.map((utxo) => ({ txid: utxo.txid, vout: utxo.vout })),
     { [address]: amountBtc },
   )
 
-  // Fund: add change output + compute exact fee; no extra inputs (UTXO isolation enforced)
   let funded: { hex: string; fee: number; changepos: number }
   try {
     funded = await bitcoin.fundRawTransaction(rawHex, {
@@ -255,19 +247,17 @@ export async function sendOnChain(userId: string, input: unknown) {
     throw new WalletServiceError('Insufficient balance after fees.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  // Sign with wallet's private keys
   const signed = await bitcoin.signRawTransaction(funded.hex)
   if (!signed.complete) {
     throw new WalletServiceError('Failed to sign transaction.', 500, 'SIGN_FAILED')
   }
 
-  // Broadcast
   const txid = await bitcoin.sendRawTransaction(signed.hex)
   const feeSats = bitcoin.btcToSats(funded.fee)
 
   const transaction = await prisma.transaction.create({
     data: {
-      walletId: wallet.id,
+      userId,
       paymentType: 'onchain',
       direction: 'send',
       amountSats: BigInt(amountSats),
@@ -289,8 +279,6 @@ export async function sendOnChain(userId: string, input: unknown) {
   }
 }
 
-// ── Lightning — Create invoice ──
-
 const createInvoiceSchema = z.object({
   amountSats: z
     .number()
@@ -302,6 +290,8 @@ const createInvoiceSchema = z.object({
 })
 
 export async function createInvoice(userId: string, input: unknown) {
+  await ensureLightningEnabled()
+
   const parsed = createInvoiceSchema.safeParse(input)
   if (!parsed.success) {
     throw new WalletServiceError(
@@ -312,13 +302,12 @@ export async function createInvoice(userId: string, input: unknown) {
   }
 
   const { amountSats, memo, expirySeconds } = parsed.data
-  const wallet = await getOrCreateWallet(userId)
-
+  await ensureNodeWalletReady()
   const invoice = await lightning.createLnInvoice(amountSats, memo, expirySeconds)
 
   await prisma.lnInvoice.create({
     data: {
-      walletId: wallet.id,
+      userId,
       paymentHash: invoice.paymentHash,
       paymentRequest: invoice.paymentRequest,
       amountSats: BigInt(invoice.amountSats),
@@ -335,13 +324,13 @@ export async function createInvoice(userId: string, input: unknown) {
   }
 }
 
-// ── Lightning — Pay invoice ──
-
 const payInvoiceSchema = z.object({
   paymentRequest: z.string().min(1, 'Payment request is required.'),
 })
 
 export async function payLnInvoice(userId: string, input: unknown) {
+  await ensureLightningEnabled()
+
   const parsed = payInvoiceSchema.safeParse(input)
   if (!parsed.success) {
     throw new WalletServiceError(
@@ -352,26 +341,22 @@ export async function payLnInvoice(userId: string, input: unknown) {
   }
 
   const { paymentRequest } = parsed.data
-
   const decoded = await lightning.decodeLnPaymentRequest(paymentRequest)
   if (decoded.amountSats <= 0) {
     throw new WalletServiceError('Invoice has no amount specified.', 400, 'ZERO_AMOUNT_INVOICE')
   }
 
   const { balanceSats } = await getBalance(userId)
-  // Add a routing fee buffer (1% of amount + 100 sats minimum) to avoid confusing
-  // LND errors when routing fees push the total past the available balance.
   const routingFeeBuffer = BigInt(decoded.amountSats) / 100n + 100n
   if (BigInt(decoded.amountSats) + routingFeeBuffer > balanceSats) {
     throw new WalletServiceError('Insufficient balance.', 400, 'INSUFFICIENT_BALANCE')
   }
 
-  const wallet = await getOrCreateWallet(userId)
   const payment = await lightning.payLnInvoice(paymentRequest)
 
   const transaction = await prisma.transaction.create({
     data: {
-      walletId: wallet.id,
+      userId,
       paymentType: 'lightning',
       direction: 'send',
       amountSats: BigInt(payment.amountSats),
@@ -391,16 +376,15 @@ export async function payLnInvoice(userId: string, input: unknown) {
   }
 }
 
-// ── Lightning — Decode payment request ──
-
 export async function decodePaymentRequest(paymentRequest: string) {
   if (!paymentRequest || typeof paymentRequest !== 'string') {
     throw new WalletServiceError('Payment request is required.', 400, 'VALIDATION_ERROR')
   }
+
+  await ensureLightningEnabled()
+
   return lightning.decodeLnPaymentRequest(paymentRequest)
 }
-
-// ── Fee estimates ──
 
 export async function getFeeEstimates() {
   const [high, medium, low] = await Promise.all([
@@ -410,7 +394,10 @@ export async function getFeeEstimates() {
   ])
 
   const toSatPerVb = (feerate?: number) => {
-    if (!feerate || feerate <= 0) return 1
+    if (!feerate || feerate <= 0) {
+      return 1
+    }
+
     return Math.ceil((feerate * 1e8) / 1000)
   }
 
@@ -421,20 +408,18 @@ export async function getFeeEstimates() {
   }
 }
 
-// ── Transaction history ──
-
 export async function getTransactions(userId: string, page: number = 1, limit: number = 20) {
-  const wallet = await getOrCreateWallet(userId)
+  await ensureNodeWalletReady()
   const skip = (page - 1) * limit
 
   const [transactions, total] = await Promise.all([
     prisma.transaction.findMany({
-      where: { walletId: wallet.id },
+      where: { userId },
       orderBy: { createdAt: 'desc' },
       skip,
       take: limit,
     }),
-    prisma.transaction.count({ where: { walletId: wallet.id } }),
+    prisma.transaction.count({ where: { userId } }),
   ])
 
   return {
@@ -459,54 +444,60 @@ export async function getTransactions(userId: string, page: number = 1, limit: n
   }
 }
 
-// ── Sync on-chain transactions from Bitcoin Core ──
-
 export async function syncOnChainTransactions(userId: string) {
-  const wallet = await getOrCreateWallet(userId)
+  const addresses = await getUserAddresses(userId)
+  if (addresses.length === 0) {
+    return
+  }
 
-  // Sync incoming transactions by user label
-  const rpcTxs = await bitcoin.listTransactions(userLabel(userId))
+  const addressSet = new Set(addresses.map((entry) => entry.address))
+  const rpcTxs = await bitcoin.listTransactions(userLabel(userId), MAX_ONCHAIN_SYNC_ITEMS)
 
   for (const rpcTx of rpcTxs) {
-    if (rpcTx.category !== 'receive') continue
+    if (rpcTx.category !== 'receive' || !addressSet.has(rpcTx.address)) {
+      continue
+    }
 
+    const newStatus = rpcTx.confirmations >= 1 ? 'confirmed' : 'pending'
     const existing = await prisma.transaction.findFirst({
       where: {
-        walletId: wallet.id,
+        userId,
         txHash: rpcTx.txid,
+        vout: rpcTx.vout,
         direction: 'receive',
       },
     })
 
     if (existing) {
-      const newStatus = rpcTx.confirmations >= 1 ? 'confirmed' : 'pending'
       if (existing.confirmations !== rpcTx.confirmations || existing.status !== newStatus) {
         await prisma.transaction.update({
           where: { id: existing.id },
           data: { confirmations: rpcTx.confirmations, status: newStatus },
         })
       }
-    } else {
-      await prisma.transaction.create({
-        data: {
-          walletId: wallet.id,
-          paymentType: 'onchain',
-          direction: 'receive',
-          amountSats: bitcoin.btcToSats(rpcTx.amount),
-          feeSats: 0n,
-          status: rpcTx.confirmations >= 1 ? 'confirmed' : 'pending',
-          txHash: rpcTx.txid,
-          address: rpcTx.address,
-          confirmations: rpcTx.confirmations,
-        },
-      })
+
+      continue
     }
+
+    await prisma.transaction.create({
+      data: {
+        userId,
+        paymentType: 'onchain',
+        direction: 'receive',
+        amountSats: bitcoin.btcToSats(rpcTx.amount),
+        feeSats: 0n,
+        status: newStatus,
+        txHash: rpcTx.txid,
+        vout: rpcTx.vout,
+        address: rpcTx.address,
+        confirmations: rpcTx.confirmations,
+      },
+    })
   }
 
-  // Update pending outgoing transactions
   const pendingSends = await prisma.transaction.findMany({
     where: {
-      walletId: wallet.id,
+      userId,
       direction: 'send',
       paymentType: 'onchain',
       status: 'pending',
@@ -514,7 +505,10 @@ export async function syncOnChainTransactions(userId: string) {
   })
 
   for (const tx of pendingSends) {
-    if (!tx.txHash) continue
+    if (!tx.txHash) {
+      continue
+    }
+
     try {
       const rpcTx = await bitcoin.getTransaction(tx.txHash)
       const newStatus = rpcTx.confirmations >= 1 ? 'confirmed' : 'pending'
@@ -525,58 +519,65 @@ export async function syncOnChainTransactions(userId: string) {
         })
       }
     } catch {
-      // Transaction may have been dropped from mempool
+      // Transaction may have been dropped from mempool.
     }
   }
 }
 
-// ── Sync Lightning invoice statuses ──
-
 export async function syncLightningInvoices(userId: string) {
-  const wallet = await getOrCreateWallet(userId)
+  const capability = await lightning.getLightningCapability()
+  if (!capability.enabled) {
+    return
+  }
 
+  await ensureNodeWalletReady()
   const openInvoices = await prisma.lnInvoice.findMany({
-    where: { walletId: wallet.id, status: 'open' },
+    where: {
+      userId,
+      status: 'open',
+    },
   })
 
-  for (const inv of openInvoices) {
+  for (const invoice of openInvoices) {
     try {
-      const status = await lightning.getLnInvoiceStatus(inv.paymentHash)
+      const status = await lightning.getLnInvoiceStatus(invoice.paymentHash)
+      if (status.status === 'open') {
+        continue
+      }
 
-      if (status.status !== 'open') {
-        await prisma.lnInvoice.update({
-          where: { id: inv.id },
-          data: { status: status.status, settledAt: status.settledAt },
+      await prisma.lnInvoice.update({
+        where: { id: invoice.id },
+        data: { status: status.status, settledAt: status.settledAt },
+      })
+
+      if (status.status !== 'settled') {
+        continue
+      }
+
+      const existingTx = await prisma.transaction.findFirst({
+        where: {
+          userId,
+          paymentHash: invoice.paymentHash,
+          direction: 'receive',
+        },
+      })
+
+      if (!existingTx) {
+        await prisma.transaction.create({
+          data: {
+            userId,
+            paymentType: 'lightning',
+            direction: 'receive',
+            amountSats: invoice.amountSats,
+            feeSats: 0n,
+            status: 'confirmed',
+            paymentHash: invoice.paymentHash,
+            memo: invoice.memo,
+          },
         })
-
-        // Credit the user when an invoice settles
-        if (status.status === 'settled') {
-          const existingTx = await prisma.transaction.findFirst({
-            where: {
-              walletId: wallet.id,
-              paymentHash: inv.paymentHash,
-              direction: 'receive',
-            },
-          })
-
-          if (!existingTx) {
-            await prisma.transaction.create({
-              data: {
-                walletId: wallet.id,
-                paymentType: 'lightning',
-                direction: 'receive',
-                amountSats: inv.amountSats,
-                feeSats: 0n,
-                status: 'confirmed',
-                paymentHash: inv.paymentHash,
-                memo: inv.memo,
-              },
-            })
-          }
-        }
       }
     } catch {
-      // Skip invoices that can't be queried
+      // Skip invoices that can't be queried.
     }
   }
 }

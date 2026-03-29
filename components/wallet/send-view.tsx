@@ -32,7 +32,16 @@ function isValidBtcAddress(addr: string) {
 
 export function SendView() {
   const router = useRouter()
-  const { balanceSats, btcPrice, sendBitcoin, payLnInvoice, formatFiat, settings } = useWallet()
+  const {
+    balanceSats,
+    btcPrice,
+    sendBitcoin,
+    payLnInvoice,
+    formatFiat,
+    settings,
+    lightningEnabled,
+    lightningReason,
+  } = useWallet()
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
   const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium')
@@ -70,7 +79,7 @@ export function SendView() {
   const totalFiat = total * btcPrice
 
   const canSend = (() => {
-    if (isLn) return recipient.trim().length > 10
+    if (isLn) return lightningEnabled && recipient.trim().length > 10
     return isValidBtcAddress(recipient) && amountNum > 0 && Math.round(total * 1e8) <= balanceSats
   })()
 
@@ -143,10 +152,17 @@ export function SendView() {
             className="h-12 bg-secondary border-border text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:ring-primary/20"
           />
           {isLn && (
-            <p className="text-xs text-primary flex items-center gap-1">
-              <Zap className="w-3 h-3" />
-              Lightning invoice detected — instant payment
-            </p>
+            lightningEnabled ? (
+              <p className="text-xs text-primary flex items-center gap-1">
+                <Zap className="w-3 h-3" />
+                Lightning invoice detected — instant payment
+              </p>
+            ) : (
+              <p className="text-xs text-destructive flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" />
+                Lightning is unavailable. {lightningReason || 'Payments are disabled.'}
+              </p>
+            )
           )}
           {recipient && !isLn && !isValidBtcAddress(recipient) && (
             <p className="text-xs text-destructive flex items-center gap-1">
@@ -243,6 +259,14 @@ export function SendView() {
           {isLn ? 'Pay Invoice' : 'Review & Sign'}
         </Button>
       </div>
+
+      {!lightningEnabled && (
+        <div className="bg-secondary border border-border rounded-lg p-3 md:p-4">
+          <p className="text-xs text-muted-foreground">
+            <strong>Lightning unavailable:</strong> {lightningReason || 'The Lightning node is not ready.'}
+          </p>
+        </div>
+      )}
 
       {/* Security Notice */}
       <div className="flex items-start gap-2 px-1">
