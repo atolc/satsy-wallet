@@ -10,17 +10,28 @@ type SettingRowProps = {
   description?: string
   children: React.ReactNode
   className?: string
+  disabled?: boolean
 }
 
-export function SettingRow({ icon: Icon, label, description, children, className }: SettingRowProps) {
+export function SettingRow({ icon: Icon, label, description, children, className, disabled = false }: SettingRowProps) {
   return (
-    <div className={cn("flex items-center justify-between py-4 border-b border-border last:border-0", className)}>
+    <div
+      aria-disabled={disabled}
+      className={cn(
+        'flex items-center justify-between py-4 border-b border-border last:border-0 transition-colors',
+        disabled && 'opacity-60',
+        className,
+      )}
+    >
       <div className="flex items-center gap-3 flex-1 min-w-0">
-        <div className="w-9 h-9 rounded-lg bg-secondary flex items-center justify-center flex-shrink-0">
+        <div className={cn(
+          'w-9 h-9 rounded-lg bg-secondary flex items-center justify-center flex-shrink-0',
+          disabled && 'bg-muted text-muted-foreground',
+        )}>
           <Icon className="w-4 h-4 text-muted-foreground" />
         </div>
         <div className="min-w-0">
-          <p className="text-sm font-medium text-foreground">{label}</p>
+          <p className={cn('text-sm font-medium text-foreground', disabled && 'text-muted-foreground')}>{label}</p>
           {description && (
             <p className="text-xs text-muted-foreground truncate">{description}</p>
           )}

@@ -1,13 +1,17 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { z } from 'zod'
 import { prisma } from '@/lib/server/db/prisma'
 import { getServerEnv } from '@/lib/server/config/env'
 import { hashPassword, verifyPassword } from '@/lib/server/services/security/password'
+import { sendEmailMessage } from '@/lib/server/services/notifications/service'
+import { getUserWalletSettings } from '@/lib/server/services/settings/service'
 
 const SESSION_COOKIE_NAME = 'satsy_session'
 const SESSION_ROTATION_WINDOW_DAYS = 3
 const FALLBACK_DEV_SESSION_SECRET_PREFIX = 'dev-auth-secret-'
+const TWO_FACTOR_CODE_TTL_MINUTES = 10
+const TWO_FACTOR_MAX_ATTEMPTS = 5
 
 const registerInputSchema = z.object({
   name: z.string().trim().min(2, 'Name must contain at least 2 characters.').max(80, 'Name is too long.').optional(),
@@ -37,6 +41,27 @@ type SessionState = {
   expiresAt: Date
   rotatedToken?: string
 }
+
+type LoginSessionResult = {
+  type: 'session'
+  user: AuthUser
+  token: string
+  expiresAt: Date
+}
+
+type LoginTwoFactorResult = {
+  type: 'two-factor'
+  challengeId: string
+  email: string
+  expiresAt: Date
+}
+
+export type LoginResult = LoginSessionResult | LoginTwoFactorResult
+
+const verifyLoginTwoFactorSchema = z.object({
+  challengeId: z.string().min(1, 'Challenge is required.'),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
+})
 
 export class AuthServiceError extends Error {
   status: number
@@ -84,6 +109,10 @@ function hashSessionToken(token: string) {
   return createHmac('sha256', getSessionSecret()).update(token).digest('hex')
 }
 
+function hashTwoFactorCode(code: string) {
+  return createHmac('sha256', getSessionSecret()).update(`two-factor:${code}`).digest('hex')
+}
+
 function createSessionDates() {
   const ttlDays = getSessionTtlDays()
   const now = new Date()
@@ -97,6 +126,51 @@ function toAuthUser(user: { id: string; email: string; name: string | null }): A
     id: user.id,
     email: user.email,
     name: user.name,
+  }
+}
+
+function maskEmailAddress(email: string) {
+  const [localPart, domain] = email.split('@')
+
+  if (!localPart || !domain) {
+    return email
+  }
+
+  const visiblePrefix = localPart.slice(0, 2)
+  return `${visiblePrefix}${'*'.repeat(Math.max(localPart.length - visiblePrefix.length, 1))}@${domain}`
+}
+
+function generateTwoFactorCode() {
+  return randomInt(0, 1_000_000).toString().padStart(6, '0')
+}
+
+async function createAndSendTwoFactorChallenge(user: { id: string; email: string; name: string | null }): Promise<LoginTwoFactorResult> {
+  const code = generateTwoFactorCode()
+  const codeHash = hashTwoFactorCode(code)
+  const expiresAt = new Date(Date.now() + TWO_FACTOR_CODE_TTL_MINUTES * 60 * 1000)
+
+  await prisma.loginTwoFactorChallenge.deleteMany({ where: { userId: user.id } })
+
+  const challenge = await prisma.loginTwoFactorChallenge.create({
+    data: {
+      userId: user.id,
+      codeHash,
+      expiresAt,
+    },
+  })
+
+  await sendEmailMessage({
+    to: user.email,
+    subject: 'Your Satsy verification code',
+    text: `Use this verification code to finish signing in to Satsy: ${code}. This code expires in ${TWO_FACTOR_CODE_TTL_MINUTES} minutes.`,
+    html: `<p>Use this verification code to finish signing in to Satsy:</p><p style="font-size:24px;font-weight:700;letter-spacing:0.2em;">${code}</p><p>This code expires in ${TWO_FACTOR_CODE_TTL_MINUTES} minutes.</p>`,
+  })
+
+  return {
+    type: 'two-factor',
+    challengeId: challenge.id,
+    email: maskEmailAddress(user.email),
+    expiresAt,
   }
 }
 
@@ -193,7 +267,7 @@ export async function registerUser(input: unknown) {
   return toAuthUser(user)
 }
 
-export async function loginUser(input: unknown) {
+export async function loginUser(input: unknown): Promise<LoginResult> {
   const payload = validateLoginInput(input)
 
   const user = await prisma.user.findUnique({
@@ -215,11 +289,86 @@ export async function loginUser(input: unknown) {
     throw new AuthServiceError('Invalid email or password.', 401, 'INVALID_CREDENTIALS')
   }
 
+  const settings = await getUserWalletSettings(user.id)
+
+  if (settings.security.twoFactor) {
+    try {
+      return await createAndSendTwoFactorChallenge(user)
+    } catch {
+      throw new AuthServiceError('Two-factor authentication is unavailable right now.', 503, 'TWO_FACTOR_UNAVAILABLE')
+    }
+  }
+
   await prisma.session.deleteMany({ where: { userId: user.id } })
   const session = await createPersistentSession(user.id)
 
   return {
+    type: 'session',
     user: toAuthUser(user),
+    token: session.token,
+    expiresAt: session.expiresAt,
+  }
+}
+
+export async function verifyLoginTwoFactor(input: unknown): Promise<LoginSessionResult> {
+  const parsed = verifyLoginTwoFactorSchema.safeParse(input)
+
+  if (!parsed.success) {
+    throw new AuthServiceError(parsed.error.issues[0]?.message ?? 'Invalid verification code.', 400, 'VALIDATION_ERROR')
+  }
+
+  const now = new Date()
+  const challenge = await prisma.loginTwoFactorChallenge.findUnique({
+    where: { id: parsed.data.challengeId },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+        },
+      },
+    },
+  })
+
+  if (!challenge || challenge.consumedAt || challenge.expiresAt <= now) {
+    if (challenge) {
+      await prisma.loginTwoFactorChallenge.delete({ where: { id: challenge.id } })
+    }
+    throw new AuthServiceError('The verification code expired. Please sign in again.', 401, 'TWO_FACTOR_EXPIRED')
+  }
+
+  if (challenge.failedAttempts >= TWO_FACTOR_MAX_ATTEMPTS) {
+    await prisma.loginTwoFactorChallenge.delete({ where: { id: challenge.id } })
+    throw new AuthServiceError('Too many invalid attempts. Please sign in again.', 429, 'TWO_FACTOR_LOCKED')
+  }
+
+  if (challenge.codeHash !== hashTwoFactorCode(parsed.data.code)) {
+    await prisma.loginTwoFactorChallenge.update({
+      where: { id: challenge.id },
+      data: {
+        failedAttempts: {
+          increment: 1,
+        },
+      },
+    })
+
+    throw new AuthServiceError('Invalid verification code.', 401, 'INVALID_TWO_FACTOR_CODE')
+  }
+
+  await prisma.session.deleteMany({ where: { userId: challenge.userId } })
+  const session = await createPersistentSession(challenge.userId)
+
+  await prisma.loginTwoFactorChallenge.update({
+    where: { id: challenge.id },
+    data: {
+      consumedAt: now,
+    },
+  })
+
+  return {
+    type: 'session',
+    user: toAuthUser(challenge.user),
     token: session.token,
     expiresAt: session.expiresAt,
   }

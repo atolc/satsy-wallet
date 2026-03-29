@@ -64,6 +64,15 @@ export type NotificationCapabilities = {
   browserNotificationPermission: NotificationPermissionState
 }
 
+type SettingsUpdate = {
+  currency?: Currency
+  language?: Language
+  notifications?: Partial<Settings['notifications']>
+  security?: Partial<Settings['security']>
+  privacy?: Partial<Settings['privacy']>
+  display?: Partial<Settings['display']>
+}
+
 type WalletState = {
   isLoading: boolean
   error: string | null
@@ -97,11 +106,11 @@ type WalletContextType = WalletState & {
   notificationCapabilities: NotificationCapabilities
   refreshNotificationCapabilities: () => Promise<void>
   setPushNotificationsEnabled: (enabled: boolean) => Promise<boolean>
-  updateSettings: (settings: Partial<Settings>) => void
-  updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => void
-  updateSecuritySettings: (security: Partial<Settings['security']>) => void
-  updatePrivacySettings: (privacy: Partial<Settings['privacy']>) => void
-  updateDisplaySettings: (display: Partial<Settings['display']>) => void
+  updateSettings: (settings: Partial<Settings>) => Promise<boolean>
+  updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => Promise<boolean>
+  updateSecuritySettings: (security: Partial<Settings['security']>) => Promise<boolean>
+  updatePrivacySettings: (privacy: Partial<Settings['privacy']>) => Promise<boolean>
+  updateDisplaySettings: (display: Partial<Settings['display']>) => Promise<boolean>
 }
 
 // ── Helpers ──
@@ -109,8 +118,6 @@ type WalletContextType = WalletState & {
 function satsToNumber(sats: string): number {
   return Number(sats) || 0
 }
-
-const SETTINGS_STORAGE_KEY = 'satsy-settings'
 
 const defaultNotificationCapabilities: NotificationCapabilities = {
   smtpConfigured: false,
@@ -151,31 +158,65 @@ function sanitizeNotificationSettings(
   }
 }
 
-function loadSettingsFromStorage(): Settings {
-  if (typeof window === 'undefined') return defaultSettings
-  try {
-    const stored = localStorage.getItem(SETTINGS_STORAGE_KEY)
-    if (stored) {
-      const parsed = JSON.parse(stored)
-      return {
-        ...defaultSettings,
-        ...parsed,
-        currency: normalizeCurrency(parsed.currency),
-        language: normalizeLanguage(parsed.language),
-        notifications: { ...defaultSettings.notifications, ...parsed.notifications },
-        security: { ...defaultSettings.security, ...parsed.security },
-        privacy: { ...defaultSettings.privacy, ...parsed.privacy },
-        display: { ...defaultSettings.display, ...parsed.display },
-      }
-    }
-  } catch { /* ignore */ }
-  return defaultSettings
+function normalizeSettings(
+  settings: Settings,
+  capabilities: NotificationCapabilities,
+): Settings {
+  return {
+    ...defaultSettings,
+    ...settings,
+    currency: normalizeCurrency(settings.currency),
+    language: normalizeLanguage(settings.language),
+    notifications: sanitizeNotificationSettings(
+      { ...defaultSettings.notifications, ...settings.notifications },
+      capabilities,
+    ),
+    security: {
+      ...defaultSettings.security,
+      ...settings.security,
+      biometric: false,
+    },
+    privacy: {
+      ...defaultSettings.privacy,
+      ...settings.privacy,
+    },
+    display: {
+      ...defaultSettings.display,
+      ...settings.display,
+    },
+  }
 }
 
-function saveSettingsToStorage(settings: Settings) {
-  try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
-  } catch { /* ignore */ }
+function applySettingsPatch(
+  settings: Settings,
+  patch: SettingsUpdate,
+  capabilities: NotificationCapabilities,
+): Settings {
+  return normalizeSettings(
+    {
+      ...settings,
+      currency: normalizeCurrency(patch.currency ?? settings.currency),
+      language: normalizeLanguage(patch.language ?? settings.language),
+      notifications: {
+        ...settings.notifications,
+        ...patch.notifications,
+      },
+      security: {
+        ...settings.security,
+        ...patch.security,
+        biometric: false,
+      },
+      privacy: {
+        ...settings.privacy,
+        ...patch.privacy,
+      },
+      display: {
+        ...settings.display,
+        ...patch.display,
+      },
+    },
+    capabilities,
+  )
 }
 
 // ── Defaults ──
@@ -285,6 +326,44 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state)
   useEffect(() => { stateRef.current = state }, [state])
 
+  const fetchSettingsFromServer = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wallet/settings', {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+      const data = await res.json()
+
+      if (!res.ok || !data.ok || !data.settings) {
+        return
+      }
+
+      setState((prev) => ({
+        ...prev,
+        settings: normalizeSettings(data.settings, prev.notificationCapabilities),
+      }))
+    } catch {
+      // Keep current in-memory settings when the settings API is unavailable.
+    }
+  }, [])
+
+  const patchServerSettings = useCallback(async (patch: SettingsUpdate) => {
+    const res = await fetch('/api/wallet/settings', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+
+    const data = await res.json()
+
+    if (!res.ok || !data.ok || !data.settings) {
+      throw new Error(data.message || 'Unable to update settings.')
+    }
+
+    return data.settings as Settings
+  }, [])
+
   const refreshNotificationCapabilities = useCallback(async () => {
     let smtpConfigured = false
 
@@ -329,19 +408,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     void refreshWallet()
   }, [refreshWallet])
 
-  // Load settings from localStorage on mount
   useEffect(() => {
-    const stored = loadSettingsFromStorage()
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...stored,
-        notifications: sanitizeNotificationSettings(stored.notifications, prev.notificationCapabilities),
-      },
-    }))
-    // Fetch price in stored currency
-    void fetchBtcPrice(stored.currency)
-  }, [fetchBtcPrice])
+    void fetchSettingsFromServer()
+  }, [fetchSettingsFromServer])
 
   useEffect(() => {
     void refreshNotificationCapabilities()
@@ -364,12 +433,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [refreshNotificationCapabilities])
-
-  // Persist settings to localStorage on change
-  const settingsJson = JSON.stringify(state.settings)
-  useEffect(() => {
-    saveSettingsToStorage(state.settings)
-  }, [settingsJson]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refetch BTC price when currency changes
   const currentCurrency = state.settings.currency
@@ -573,23 +636,44 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({ ...prev, network }))
   }
 
-  const setPushNotificationsEnabled = useCallback(async (enabled: boolean) => {
-    if (!enabled) {
+  const commitSettingsPatch = useCallback(async (patch: SettingsUpdate) => {
+    const previousSettings = stateRef.current.settings
+    const optimisticSettings = applySettingsPatch(
+      previousSettings,
+      patch,
+      stateRef.current.notificationCapabilities,
+    )
+
+    setState((prev) => ({
+      ...prev,
+      settings: optimisticSettings,
+    }))
+
+    try {
+      const persistedSettings = await patchServerSettings(patch)
       setState((prev) => ({
         ...prev,
-        settings: {
-          ...prev.settings,
-          notifications: sanitizeNotificationSettings(
-            {
-              ...prev.settings.notifications,
-              push: false,
-              transactions: false,
-              priceAlerts: false,
-            },
-            prev.notificationCapabilities,
-          ),
-        },
+        settings: normalizeSettings(persistedSettings, prev.notificationCapabilities),
       }))
+      return true
+    } catch {
+      setState((prev) => ({
+        ...prev,
+        settings: previousSettings,
+      }))
+      return false
+    }
+  }, [patchServerSettings])
+
+  const setPushNotificationsEnabled = useCallback(async (enabled: boolean) => {
+    if (!enabled) {
+      await commitSettingsPatch({
+        notifications: {
+          push: false,
+          transactions: false,
+          priceAlerts: false,
+        },
+      })
       return true
     }
 
@@ -638,63 +722,44 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       }
     })
 
-    return permission === 'granted'
-  }, [])
+    if (permission !== 'granted') {
+      return false
+    }
 
-  const updateSettings = (newSettings: Partial<Settings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        ...newSettings,
-        currency: normalizeCurrency(newSettings.currency ?? prev.settings.currency),
-        language: normalizeLanguage(newSettings.language ?? prev.settings.language),
+    return commitSettingsPatch({
+      notifications: {
+        push: true,
       },
-    }))
-  }
+    })
+  }, [commitSettingsPatch])
 
-  const updateNotificationSettings = (notifications: Partial<Settings['notifications']>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        notifications: sanitizeNotificationSettings(
-          { ...prev.settings.notifications, ...notifications },
-          prev.notificationCapabilities,
-        ),
-      },
-    }))
-  }
+  const updateSettings = useCallback(async (newSettings: Partial<Settings>) => {
+    return commitSettingsPatch({
+      currency: normalizeCurrency(newSettings.currency ?? stateRef.current.settings.currency),
+      language: normalizeLanguage(newSettings.language ?? stateRef.current.settings.language),
+    })
+  }, [commitSettingsPatch])
 
-  const updateSecuritySettings = (security: Partial<Settings['security']>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        security: { ...prev.settings.security, ...security },
-      },
-    }))
-  }
+  const updateNotificationSettings = useCallback(async (notifications: Partial<Settings['notifications']>) => {
+    return commitSettingsPatch({ notifications })
+  }, [commitSettingsPatch])
 
-  const updatePrivacySettings = (privacy: Partial<Settings['privacy']>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        privacy: { ...prev.settings.privacy, ...privacy },
+  const updateSecuritySettings = useCallback(async (security: Partial<Settings['security']>) => {
+    return commitSettingsPatch({
+      security: {
+        ...security,
+        biometric: false,
       },
-    }))
-  }
+    })
+  }, [commitSettingsPatch])
 
-  const updateDisplaySettings = (display: Partial<Settings['display']>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        display: { ...prev.settings.display, ...display },
-      },
-    }))
-  }
+  const updatePrivacySettings = useCallback(async (privacy: Partial<Settings['privacy']>) => {
+    return commitSettingsPatch({ privacy })
+  }, [commitSettingsPatch])
+
+  const updateDisplaySettings = useCallback(async (display: Partial<Settings['display']>) => {
+    return commitSettingsPatch({ display })
+  }, [commitSettingsPatch])
 
   return (
     <WalletContext.Provider

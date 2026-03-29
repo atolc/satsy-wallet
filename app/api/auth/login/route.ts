@@ -31,14 +31,25 @@ function toErrorResponse(error: unknown) {
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    const session = await loginUser(body)
+    const result = await loginUser(body)
+
+    if (result.type === 'two-factor') {
+      return NextResponse.json({
+        ok: true,
+        requiresTwoFactor: true,
+        challengeId: result.challengeId,
+        email: result.email,
+        expiresAt: result.expiresAt.toISOString(),
+      })
+    }
 
     const response = NextResponse.json({
       ok: true,
-      user: session.user,
+      requiresTwoFactor: false,
+      user: result.user,
     })
 
-    response.cookies.set(getSessionCookieName(), session.token, buildSessionCookieOptions(session.expiresAt))
+    response.cookies.set(getSessionCookieName(), result.token, buildSessionCookieOptions(result.expiresAt))
 
     return response
   } catch (error) {

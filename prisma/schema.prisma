@@ -15,7 +15,9 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  sessions      Session[]
+  sessions           Session[]
+  settings           UserSettings?
+  loginChallenges    LoginTwoFactorChallenge[]
   walletAddresses WalletAddress[]
   transactions  Transaction[]
   invoices      LnInvoice[]
@@ -91,4 +93,42 @@ model LnInvoice {
 
   @@index([userId])
   @@index([status])
+}
+
+model UserSettings {
+  userId                          String   @id
+  currency                        String   @default("USD")
+  language                        String   @default("en")
+  notificationsPush               Boolean  @default(false)
+  notificationsEmail              Boolean  @default(false)
+  notificationsTransactions       Boolean  @default(false)
+  notificationsPriceAlerts        Boolean  @default(false)
+  notificationsMarketing          Boolean  @default(false)
+  securityTwoFactor               Boolean  @default(false)
+  securitySessionTimeoutMinutes   Int      @default(30)
+  securityHideBalance             Boolean  @default(false)
+  privacyAnalytics                Boolean  @default(true)
+  privacyCrashReports             Boolean  @default(true)
+  displayCompactMode              Boolean  @default(false)
+  displayShowTestnetWarning       Boolean  @default(true)
+  createdAt                       DateTime @default(now())
+  updatedAt                       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LoginTwoFactorChallenge {
+  id             String    @id @default(cuid())
+  userId         String
+  codeHash       String
+  failedAttempts Int       @default(0)
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

@@ -18,6 +18,7 @@ export default function NotificationsSettingsPage() {
   const pushPermission = notificationCapabilities.browserNotificationPermission
   const smtpConfigured = notificationCapabilities.smtpConfigured
   const pushBlocked = !pushSupported || pushPermission === 'denied'
+  const emailDisabled = !smtpConfigured
   const transactionAlertsDisabled = !settings.notifications.push
   const marketingDisabled = !smtpConfigured || !settings.notifications.email
 
@@ -36,6 +37,7 @@ export default function NotificationsSettingsPage() {
                 ? t('notifications.pushDenied')
                 : t('notifications.pushDescription')
           }
+          disabled={pushBlocked}
         >
           <Switch
             checked={settings.notifications.push}
@@ -50,11 +52,14 @@ export default function NotificationsSettingsPage() {
           icon={Mail}
           label={t('notifications.email')}
           description={smtpConfigured ? t('notifications.emailDescription') : t('notifications.emailUnavailable')}
+          disabled={emailDisabled}
         >
           <Switch
             checked={settings.notifications.email}
             disabled={!smtpConfigured}
-            onCheckedChange={(checked) => updateNotificationSettings({ email: checked })}
+            onCheckedChange={(checked) => {
+              void updateNotificationSettings({ email: checked })
+            }}
           />
         </SettingRow>
 
@@ -66,11 +71,14 @@ export default function NotificationsSettingsPage() {
               ? t('notifications.transactionsRequiresPush')
               : t('notifications.transactionsDescription')
           }
+          disabled={transactionAlertsDisabled}
         >
           <Switch
             checked={settings.notifications.transactions}
             disabled={transactionAlertsDisabled}
-            onCheckedChange={(checked) => updateNotificationSettings({ transactions: checked })}
+            onCheckedChange={(checked) => {
+              void updateNotificationSettings({ transactions: checked })
+            }}
           />
         </SettingRow>
 
@@ -82,11 +90,14 @@ export default function NotificationsSettingsPage() {
               ? t('notifications.priceAlertsRequiresPush')
               : t('notifications.priceAlertsDescription')
           }
+          disabled={transactionAlertsDisabled}
         >
           <Switch
             checked={settings.notifications.priceAlerts}
             disabled={transactionAlertsDisabled}
-            onCheckedChange={(checked) => updateNotificationSettings({ priceAlerts: checked })}
+            onCheckedChange={(checked) => {
+              void updateNotificationSettings({ priceAlerts: checked })
+            }}
           />
         </SettingRow>
 
@@ -100,21 +111,17 @@ export default function NotificationsSettingsPage() {
                 ? t('notifications.marketingRequiresEmail')
                 : t('notifications.marketingDescription')
           }
+          disabled={marketingDisabled}
         >
           <Switch
             checked={settings.notifications.marketing}
             disabled={marketingDisabled}
-            onCheckedChange={(checked) => updateNotificationSettings({ marketing: checked })}
+            onCheckedChange={(checked) => {
+              void updateNotificationSettings({ marketing: checked })
+            }}
           />
         </SettingRow>
       </div>
-
-      {!smtpConfigured && (
-        <div className="rounded-xl border border-orange-500/30 bg-orange-500/10 p-4">
-          <p className="text-sm font-medium text-foreground">{t('notifications.smtpUnavailableTitle')}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('notifications.smtpUnavailableBody')}</p>
-        </div>
-      )}
 
       {!pushSupported && (
         <div className="rounded-xl border border-border bg-card p-4">
