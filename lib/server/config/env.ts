@@ -31,6 +31,13 @@ type ServerEnv = {
   LIGHTNING_URL: string
   LND_TLS_CERT_BASE64: string
   LND_MACAROON_BASE64: string
+  SMTP_HOST: string
+  SMTP_PORT: string
+  SMTP_USER: string
+  SMTP_PASSWORD: string
+  SMTP_FROM_EMAIL: string
+  SMTP_FROM_NAME: string
+  SMTP_SECURE: string
 }
 
 let cachedEnv: ServerEnv | null = null
@@ -81,6 +88,13 @@ export function getServerEnv(): ServerEnv {
     LIGHTNING_URL: process.env.LIGHTNING_URL ?? '',
     LND_TLS_CERT_BASE64: process.env.LND_TLS_CERT_BASE64 ?? '',
     LND_MACAROON_BASE64: process.env.LND_MACAROON_BASE64 ?? '',
+    SMTP_HOST: process.env.SMTP_HOST ?? '',
+    SMTP_PORT: process.env.SMTP_PORT ?? '',
+    SMTP_USER: process.env.SMTP_USER ?? '',
+    SMTP_PASSWORD: process.env.SMTP_PASSWORD ?? '',
+    SMTP_FROM_EMAIL: process.env.SMTP_FROM_EMAIL ?? '',
+    SMTP_FROM_NAME: process.env.SMTP_FROM_NAME ?? '',
+    SMTP_SECURE: process.env.SMTP_SECURE ?? 'true',
   }
 
   return cachedEnv

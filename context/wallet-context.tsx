@@ -56,6 +56,14 @@ export type Settings = {
   }
 }
 
+export type NotificationPermissionState = NotificationPermission | 'unsupported'
+
+export type NotificationCapabilities = {
+  smtpConfigured: boolean
+  browserNotificationsSupported: boolean
+  browserNotificationPermission: NotificationPermissionState
+}
+
 type WalletState = {
   isLoading: boolean
   error: string | null
@@ -68,6 +76,7 @@ type WalletState = {
   btcAddress: string
   transactions: Transaction[]
   settings: Settings
+  notificationCapabilities: NotificationCapabilities
 }
 
 type SendResult = { ok: true; txHash?: string; paymentHash?: string } | { ok: false; error: string }
@@ -85,6 +94,9 @@ type WalletContextType = WalletState & {
   formatFiat: (value: number) => string
   t: (key: WalletTranslationKey, params?: Record<string, string | number>) => string
   dateLocale: string
+  notificationCapabilities: NotificationCapabilities
+  refreshNotificationCapabilities: () => Promise<void>
+  setPushNotificationsEnabled: (enabled: boolean) => Promise<boolean>
   updateSettings: (settings: Partial<Settings>) => void
   updateNotificationSettings: (notifications: Partial<Settings['notifications']>) => void
   updateSecuritySettings: (security: Partial<Settings['security']>) => void
@@ -99,6 +111,45 @@ function satsToNumber(sats: string): number {
 }
 
 const SETTINGS_STORAGE_KEY = 'satsy-settings'
+
+const defaultNotificationCapabilities: NotificationCapabilities = {
+  smtpConfigured: false,
+  browserNotificationsSupported: false,
+  browserNotificationPermission: 'unsupported',
+}
+
+function getBrowserNotificationCapabilities(): Pick<NotificationCapabilities, 'browserNotificationsSupported' | 'browserNotificationPermission'> {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return {
+      browserNotificationsSupported: false,
+      browserNotificationPermission: 'unsupported',
+    }
+  }
+
+  return {
+    browserNotificationsSupported: true,
+    browserNotificationPermission: Notification.permission,
+  }
+}
+
+function sanitizeNotificationSettings(
+  notifications: Settings['notifications'],
+  capabilities: NotificationCapabilities,
+): Settings['notifications'] {
+  const pushEnabled = capabilities.browserNotificationsSupported && capabilities.browserNotificationPermission === 'granted'
+    ? notifications.push
+    : false
+
+  const emailEnabled = capabilities.smtpConfigured ? notifications.email : false
+
+  return {
+    push: pushEnabled,
+    email: emailEnabled,
+    transactions: pushEnabled ? notifications.transactions : false,
+    priceAlerts: pushEnabled ? notifications.priceAlerts : false,
+    marketing: capabilities.smtpConfigured && emailEnabled ? notifications.marketing : false,
+  }
+}
 
 function loadSettingsFromStorage(): Settings {
   if (typeof window === 'undefined') return defaultSettings
@@ -133,9 +184,9 @@ const defaultSettings: Settings = {
   currency: 'USD',
   language: 'en',
   notifications: {
-    push: true,
-    email: true,
-    transactions: true,
+    push: false,
+    email: false,
+    transactions: false,
     priceAlerts: false,
     marketing: false,
   },
@@ -172,6 +223,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     btcAddress: '',
     transactions: [],
     settings: defaultSettings,
+    notificationCapabilities: defaultNotificationCapabilities,
   })
 
   const fetchWallet = useCallback(async () => {
@@ -233,6 +285,41 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state)
   useEffect(() => { stateRef.current = state }, [state])
 
+  const refreshNotificationCapabilities = useCallback(async () => {
+    let smtpConfigured = false
+
+    try {
+      const res = await fetch('/api/wallet/notifications/capabilities', {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+      const data = await res.json()
+      if (data.ok) {
+        smtpConfigured = Boolean(data.capabilities?.smtpConfigured)
+      }
+    } catch {
+      smtpConfigured = false
+    }
+
+    const browserCapabilities = getBrowserNotificationCapabilities()
+
+    setState((prev) => {
+      const notificationCapabilities = {
+        smtpConfigured,
+        ...browserCapabilities,
+      }
+
+      return {
+        ...prev,
+        notificationCapabilities,
+        settings: {
+          ...prev.settings,
+          notifications: sanitizeNotificationSettings(prev.settings.notifications, notificationCapabilities),
+        },
+      }
+    })
+  }, [])
+
   const refreshWallet = useCallback(async () => {
     const currency = stateRef.current.settings.currency
     await Promise.all([fetchWallet(), fetchTransactions(), fetchBtcPrice(currency)])
@@ -245,10 +332,38 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   // Load settings from localStorage on mount
   useEffect(() => {
     const stored = loadSettingsFromStorage()
-    setState((prev) => ({ ...prev, settings: stored }))
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...stored,
+        notifications: sanitizeNotificationSettings(stored.notifications, prev.notificationCapabilities),
+      },
+    }))
     // Fetch price in stored currency
     void fetchBtcPrice(stored.currency)
   }, [fetchBtcPrice])
+
+  useEffect(() => {
+    void refreshNotificationCapabilities()
+
+    const syncCapabilities = () => {
+      void refreshNotificationCapabilities()
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNotificationCapabilities()
+      }
+    }
+
+    window.addEventListener('focus', syncCapabilities)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.removeEventListener('focus', syncCapabilities)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [refreshNotificationCapabilities])
 
   // Persist settings to localStorage on change
   const settingsJson = JSON.stringify(state.settings)
@@ -273,10 +388,93 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const dateLocale = getLanguageLocale(state.settings.language)
   const t = useCallback(
     (key: WalletTranslationKey, params?: Record<string, string | number>) => {
-      return translateWallet(stateRef.current.settings.language, key, params)
+      return translateWallet(currentLanguage, key, params)
     },
-    [],
+    [currentLanguage],
   )
+
+  const formatFiat = useCallback((value: number): string => {
+    const currency = stateRef.current.settings.currency
+    const locale = getCurrencyLocale(currency)
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value)
+  }, [currentCurrency]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const currentTransactions = state.transactions
+  const currentBtcPrice = state.btcPrice
+
+  const notifiedTransactionIdsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (currentTransactions.length === 0) {
+      return
+    }
+
+    if (notifiedTransactionIdsRef.current.size === 0) {
+      notifiedTransactionIdsRef.current = new Set(currentTransactions.map((transaction) => transaction.id))
+      return
+    }
+
+    const canNotify = state.settings.notifications.push &&
+      state.settings.notifications.transactions &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+
+    const newTransactions = currentTransactions.filter((transaction) => !notifiedTransactionIdsRef.current.has(transaction.id))
+
+    if (canNotify) {
+      for (const transaction of newTransactions) {
+        const directionLabel = transaction.direction === 'send' ? t('wallet.sent') : t('wallet.received')
+        const amount = `${transaction.direction === 'send' ? '-' : '+'}${(Number(transaction.amountSats) / 1e8).toFixed(8)} BTC`
+
+        new Notification(t('notifications.transactionAlertTitle'), {
+          body: t('notifications.transactionAlertBody', { direction: directionLabel, amount }),
+          icon: '/icon.svg',
+        })
+      }
+    }
+
+    for (const transaction of newTransactions) {
+      notifiedTransactionIdsRef.current.add(transaction.id)
+    }
+  }, [currentTransactions, state.settings.notifications.push, state.settings.notifications.transactions, t])
+
+  const priceAlertBaselineRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!currentBtcPrice) {
+      return
+    }
+
+    const canNotify = state.settings.notifications.push &&
+      state.settings.notifications.priceAlerts &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+
+    if (!canNotify) {
+      priceAlertBaselineRef.current = currentBtcPrice
+      return
+    }
+
+    if (priceAlertBaselineRef.current == null || priceAlertBaselineRef.current <= 0) {
+      priceAlertBaselineRef.current = currentBtcPrice
+      return
+    }
+
+    const changePercent = ((currentBtcPrice - priceAlertBaselineRef.current) / priceAlertBaselineRef.current) * 100
+    if (Math.abs(changePercent) >= 2) {
+      new Notification(t('notifications.priceAlertTriggeredTitle'), {
+        body: t('notifications.priceAlertTriggeredBody', {
+          change: changePercent.toFixed(2),
+          price: formatFiat(currentBtcPrice),
+        }),
+        icon: '/icon.svg',
+      })
+      priceAlertBaselineRef.current = currentBtcPrice
+    }
+  }, [currentBtcPrice, formatFiat, state.settings.notifications.priceAlerts, state.settings.notifications.push, t])
 
   // ── Actions ──
 
@@ -375,6 +573,74 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({ ...prev, network }))
   }
 
+  const setPushNotificationsEnabled = useCallback(async (enabled: boolean) => {
+    if (!enabled) {
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          notifications: sanitizeNotificationSettings(
+            {
+              ...prev.settings.notifications,
+              push: false,
+              transactions: false,
+              priceAlerts: false,
+            },
+            prev.notificationCapabilities,
+          ),
+        },
+      }))
+      return true
+    }
+
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      setState((prev) => {
+        const notificationCapabilities = {
+          ...prev.notificationCapabilities,
+          browserNotificationsSupported: false,
+          browserNotificationPermission: 'unsupported' as NotificationPermissionState,
+        }
+
+        return {
+          ...prev,
+          notificationCapabilities,
+          settings: {
+            ...prev.settings,
+            notifications: sanitizeNotificationSettings(prev.settings.notifications, notificationCapabilities),
+          },
+        }
+      })
+      return false
+    }
+
+    let permission = Notification.permission
+    if (permission !== 'granted') {
+      permission = await Notification.requestPermission()
+    }
+
+    setState((prev) => {
+      const notificationCapabilities = {
+        ...prev.notificationCapabilities,
+        browserNotificationsSupported: true,
+        browserNotificationPermission: permission,
+      }
+
+      return {
+        ...prev,
+        notificationCapabilities,
+        settings: {
+          ...prev.settings,
+          notifications: sanitizeNotificationSettings(
+            { ...prev.settings.notifications, push: permission === 'granted' },
+            notificationCapabilities,
+          ),
+        },
+      }
+    })
+
+    return permission === 'granted'
+  }, [])
+
   const updateSettings = (newSettings: Partial<Settings>) => {
     setState((prev) => ({
       ...prev,
@@ -392,7 +658,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       ...prev,
       settings: {
         ...prev.settings,
-        notifications: { ...prev.settings.notifications, ...notifications },
+        notifications: sanitizeNotificationSettings(
+          { ...prev.settings.notifications, ...notifications },
+          prev.notificationCapabilities,
+        ),
       },
     }))
   }
@@ -427,17 +696,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }))
   }
 
-  const formatFiat = useCallback((value: number): string => {
-    const currency = stateRef.current.settings.currency
-    const locale = getCurrencyLocale(currency)
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value)
-  }, [currentCurrency]) // eslint-disable-line react-hooks/exhaustive-deps
-
   return (
     <WalletContext.Provider
       value={{
@@ -453,6 +711,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         formatFiat,
         t,
         dateLocale,
+        refreshNotificationCapabilities,
+        setPushNotificationsEnabled,
         updateSettings,
         updateNotificationSettings,
         updateSecuritySettings,

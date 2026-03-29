@@ -8,6 +8,8 @@ import type { Currency, Language } from '@/lib/wallet/preferences'
 
 export default function GeneralSettingsPage() {
   const { settings, updateSettings, currencyOptions, languageOptions, t } = useWallet()
+  const selectedCurrency = currencyOptions.find((currency) => currency.value === settings.currency)
+  const selectedLanguage = languageOptions.find((language) => language.value === settings.language)
 
   return (
     <div className="space-y-4">
@@ -24,7 +26,9 @@ export default function GeneralSettingsPage() {
             onValueChange={(v) => updateSettings({ currency: v as Currency })}
           >
             <SelectTrigger className="w-[120px] h-9 bg-secondary border-border text-foreground text-sm">
-              <SelectValue />
+              <SelectValue aria-label={settings.currency}>
+                {selectedCurrency ? `${selectedCurrency.symbol} ${t(selectedCurrency.labelKey)}` : settings.currency}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
               {currencyOptions.map((currency) => (
@@ -50,7 +54,9 @@ export default function GeneralSettingsPage() {
             onValueChange={(v) => updateSettings({ language: v as Language })}
           >
             <SelectTrigger className="w-[120px] h-9 bg-secondary border-border text-foreground text-sm">
-              <SelectValue />
+              <SelectValue aria-label={settings.language}>
+                {selectedLanguage ? t(selectedLanguage.labelKey) : settings.language}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
               {languageOptions.map((language) => (
